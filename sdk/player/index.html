@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LightHA character previewer</title>
+<style>
+  :root {
+    --bg: #14171c; --panel: #1d2128; --line: #2c323c; --text: #e6e9ee; --dim: #9aa3b0;
+    --accent: #ffb74d; --error: #ef5350; --warn: #ffb300; --ok: #66bb6a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 18px; }
+  h2 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+  .fps { margin-left: auto; color: var(--dim); font-variant-numeric: tabular-nums; }
+  main { display: grid; grid-template-columns: minmax(280px, 340px) 1fr; gap: 16px; padding: 16px 20px; align-items: start; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  button, select { background: #272d37; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--dim); }
+  button.on { background: var(--accent); color: #1a1205; border-color: var(--accent); }
+  input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+  input[type=color] { width: 36px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; color: var(--dim); }
+  #drop.over { border-color: var(--accent); color: var(--text); }
+  #drop label { color: var(--accent); cursor: pointer; text-decoration: underline; }
+  #drop input { display: none; }
+  .slot { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .slot code { color: var(--dim); }
+  #problems { margin: 0; padding: 0; list-style: none; }
+  #problems li { padding: 4px 0 4px 10px; border-left: 3px solid; margin: 4px 0; word-break: break-word; }
+  #problems li.error { border-color: var(--error); color: #ffb4b0; }
+  #problems li.warning { border-color: var(--warn); color: #ffe0a3; }
+  #problems li.ok { border-color: var(--ok); color: #b9e4bb; }
+  #problems .path { font-family: ui-monospace, monospace; color: var(--text); margin-right: 6px; }
+  .stage { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
+  .pane { border-radius: 8px; padding: 16px; border: 1px solid var(--line); display: flex; align-items: flex-end; justify-content: center; min-height: 100px; }
+  .pane.dark { background: #0d0f12; }
+  .pane.light { background: #f1f3f5; }
+  #fileProblem { color: var(--error); }
+  #needServer { display: none; background: #3a2a14; border: 1px solid var(--warn); border-radius: 8px; padding: 12px 14px; margin: 16px 20px; }
+  code { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LightHA character previewer</h1>
+  <span id="charName" style="color:var(--dim)"></span>
+  <span class="fps" id="fps">- fps</span>
+</header>
+
+<div id="needServer">
+  This page loads its code as a module, which browsers block when opened straight from a file.
+  From the <code>sdk</code> folder run <code>python3 -m http.server 8000</code> (or <code>npx serve</code>),
+  then open <code>http://localhost:8000/player/</code>.
+</div>
+
+<main>
+  <div>
+    <section>
+      <h2>Load a character</h2>
+      <div id="drop">
+        Drop a <code>.json</code> or <code>.lhchar</code> / <code>.zip</code> here, or
+        <label>choose a file<input id="file" type="file" accept=".json,.lhchar,.zip"></label>
+      </div>
+      <div class="row">
+        <label for="examples">Examples</label>
+        <select id="examples"></select>
+      </div>
+      <div id="fileProblem"></div>
+    </section>
+
+    <section>
+      <h2>State</h2>
+      <div class="row" id="states"></div>
+      <div class="row">
+        <label for="level">level</label>
+        <input id="level" type="range" min="0" max="1" step="0.01" value="0">
+        <span id="levelValue" style="width:3em;text-align:right">0.00</span>
+      </div>
+      <div class="row"><label><input id="fake" type="checkbox"> Fake voice (like the app's speaking pulse)</label></div>
+    </section>
+
+    <section>
+      <h2>Colors</h2>
+      <div id="slots"></div>
+      <div class="row"><button id="resetColors" type="button">Reset colors</button></div>
+    </section>
+
+    <section>
+      <h2>Validation</h2>
+      <ul id="problems"></ul>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <div class="row">
+        <h2 style="margin:0">Preview</h2>
+        <label for="size">Size in the app</label>
+        <select id="size">
+          <option value="72">Small (72 px)</option>
+          <option value="96" selected>Medium (96 px)</option>
+          <option value="128">Large (128 px)</option>
+        </select>
+        <button id="bg" type="button">Background: dark</button>
+      </div>
+      <div class="stage">
+        <div class="pane dark" id="paneSmall"><canvas id="small"></canvas></div>
+        <div class="pane dark" id="paneLarge"><canvas id="large"></canvas></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+  // Module imports from a file:// page fail without any message, so say why up front.
+  if (location.protocol === 'file:') document.getElementById('needServer').style.display = 'block';
+</script>
+
+<script type="module">
+import { validate, evaluate, resolveState, mixResolved, readZip, parseColor, pixelRows, STATE_NAMES } from '../lib/character.js';
+
+const EXAMPLES = ['robot.json', 'cat.json', 'pixel-ghost.json'];
+const LARGE_HEIGHT = 512;
+const CYCLE_SECONDS = 3;
+const DEFAULT_TRANSITION = 0.2;
+const COMPOSITE = { normal: 'source-over', add: 'lighter', screen: 'screen', multiply: 'multiply' };
+
+const $ = (id) => document.getElementById(id);
+const dpr = () => window.devicePixelRatio || 1;
+
+function el(tag, props = {}, children = []) {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const c of children) node.append(c);
+  return node;
+}
+
+// ---------------------------------------------------------------- state
+
+const app = {
+  char: null,          // the loaded character (only set when it has no errors)
+  images: {},          // asset name -> {bitmap, frameWidth, frameHeight}
+  palette: {},         // working colors the user can edit
+  state: 'idle',       // what was asked for
+  current: 'idle',     // what is playing after fallback
+  currentStart: 0,
+  previous: null,      // {name, start} while cross-fading
+  cycling: false,
+  cycleStart: 0,
+  bgDark: true,
+};
+
+const caches = { tint: new Map(), pixels: new Map() };
+
+// ---------------------------------------------------------------- loading
+
+function showProblems(result, extra = []) {
+  const list = $('problems');
+  list.replaceChildren();
+  const add = (cls, path, message) => list.append(el('li', { className: cls }, [el('span', { className: 'path', textContent: path }), message]));
+  for (const e of result.errors) add('error', e.path || '(file)', e.message);
+  for (const w of result.warnings) add('warning', w.path || '(file)', w.message);
+  for (const text of extra) add('warning', '(file)', text);
+  if (!result.errors.length) list.prepend(el('li', { className: 'ok', textContent: `Valid: ${result.errors.length} errors, ${result.warnings.length + extra.length} warnings` }));
+}
+
+async function loadImages(char, files) {
+  const images = {};
+  for (const [name, asset] of Object.entries(char.assets || {})) {
+    const file = files && files[asset.src];
+    if (!file) continue;
+    const bitmap = await createImageBitmap(new Blob([file.data], { type: 'image/png' }));
+    images[name] = { bitmap, frameWidth: asset.frameWidth || bitmap.width, frameHeight: asset.frameHeight || bitmap.height };
+  }
+  return images;
+}
+
+async function loadCharacter(json, files) {
+  $('fileProblem').textContent = '';
+  const result = validate(json, files);
+  const extra = [];
+  const hasAssets = json && typeof json === 'object' && json.assets && Object.keys(json.assets).length;
+  if (hasAssets && !files) extra.push('this character uses pictures; load it as a .lhchar zip to see them');
+  showProblems(result, extra);
+
+  // Nothing is drawn for an invalid character, so a broken file never half-renders.
+  if (result.errors.length) {
+    app.char = null;
+    $('charName').textContent = '';
+    buildSlots();
+    return;
+  }
+  caches.tint.clear();
+  caches.pixels.clear();
+  app.images = await loadImages(json, files);
+  app.char = json;
+  app.palette = { ...(json.palette || {}) };
+  $('charName').textContent = json.name + (json.author ? ` by ${json.author}` : '');
+  buildSlots();
+  setState(app.state, true);
+}
+
+async function loadFile(file) {
+  try {
+    if (/\.(zip|lhchar)$/i.test(file.name)) {
+      const { json, files } = await readZip(await file.arrayBuffer());
+      await loadCharacter(json, files);
+    } else {
+      await loadCharacter(JSON.parse(await file.text()), undefined);
+    }
+  } catch (e) {
+    app.char = null;
+    $('problems').replaceChildren(el('li', { className: 'error', textContent: e.message }));
+  }
+}
+
+async function loadExample(name) {
+  try {
+    const res = await fetch(`../examples/${name}`);
+    if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
+    await loadCharacter(await res.json(), undefined);
+  } catch (e) {
+    $('fileProblem').textContent = `Could not load example: ${e.message}`;
+  }
+}
+
+// ------------------------------------------------------------------- UI
+
+function setState(name, force = false) {
+  const resolved = app.char ? resolveState(app.char, name) : name;
+  app.state = name;
+  for (const b of $('states').querySelectorAll('button[data-state]')) b.classList.toggle('on', b.dataset.state === name);
+  if (!force && resolved === app.current) return;
+  const now = performance.now() / 1000;
+  app.previous = force ? null : { name: app.current, start: app.currentStart };
+  app.current = resolved;
+  app.currentStart = now;
+}
+
+function buildStates() {
+  const box = $('states');
+  for (const name of STATE_NAMES) {
+    box.append(el('button', { type: 'button', textContent: name, onclick: () => { app.cycling = false; $('cycle').classList.remove('on'); setState(name); } }));
+    box.lastChild.dataset.state = name;
+  }
+  box.append(el('button', {
+    type: 'button', id: 'cycle', textContent: 'Cycle',
+    onclick: (e) => {
+      app.cycling = !app.cycling;
+      e.target.classList.toggle('on', app.cycling);
+      app.cycleStart = performance.now() / 1000;
+    },
+  }));
+  setState('idle', true);
+}
+
+function buildSlots() {
+  const box = $('slots');
+  box.replaceChildren();
+  const palette = app.char ? app.char.palette || {} : {};
+  const names = Object.keys(palette);
+  if (!names.length) box.append(el('div', { style: 'color:var(--dim)', textContent: 'This character has no palette colors.' }));
+  for (const name of names) {
+    const original = palette[name];
+    const alpha = original.length === 9 ? original.slice(7) : ''; // keep any transparency
+    const input = el('input', { type: 'color', value: original.slice(0, 7) });
+    input.addEventListener('input', () => { app.palette[name] = input.value + alpha; });
+    input.dataset.slot = name;
+    box.append(el('div', { className: 'slot' }, [input, el('code', { textContent: `@${name}` })]));
+  }
+}
+
+function resetColors() {
+  if (!app.char) return;
+  app.palette = { ...(app.char.palette || {}) };
+  for (const input of $('slots').querySelectorAll('input[data-slot]')) input.value = app.palette[input.dataset.slot].slice(0, 7);
+}
+
+function setupInputs() {
+  $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
+  const drop = $('drop');
+  for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add('over'); });
+  for (const type of ['dragleave', 'drop']) drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.remove('over'); });
+  drop.addEventListener('drop', (e) => e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]));
+  // Dropping anywhere else on the page must not navigate away from the previewer.
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+
+  const select = $('examples');
+  select.append(el('option', { value: '', textContent: 'Choose an example...' }));
+  for (const name of EXAMPLES) select.append(el('option', { value: name, textContent: name.replace('.json', '') }));
+  select.addEventListener('change', () => select.value && loadExample(select.value));
+
+  $('resetColors').addEventListener('click', resetColors);
+  $('bg').addEventListener('click', () => {
+    app.bgDark = !app.bgDark;
+    $('bg').textContent = `Background: ${app.bgDark ? 'dark' : 'light'}`;
+    for (const pane of [$('paneSmall'), $('paneLarge')]) {
+      pane.classList.toggle('dark', app.bgDark);
+      pane.classList.toggle('light', !app.bgDark);
+    }
+  });
+}
+
+// ------------------------------------------------------------- drawing
+
+function paintStyle(ctx, paint) {
+  if (typeof paint === 'string') return paint;
+  let g;
+  if (paint.linear) {
+    g = ctx.createLinearGradient(...paint.linear);
+  } else {
+    const [cx, cy, r] = paint.radial;
+    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+  }
+  for (const [offset, color] of paint.stops) g.addColorStop(offset, color);
+  return g;
+}
+
+function shapePath(p) {
+  const path = new Path2D();
+  switch (p.type) {
+    case 'rect':
+      if (p.r && path.roundRect) path.roundRect(0, 0, p.w, p.h, p.r);
+      else path.rect(0, 0, p.w, p.h);
+      break;
+    case 'circle': path.arc(p.cx, p.cy, p.r, 0, Math.PI * 2); break;
+    case 'ellipse': path.ellipse(p.cx, p.cy, p.rx, p.ry, 0, 0, Math.PI * 2); break;
+    case 'path': return new Path2D(p.d);
+    case 'polygon':
+      p.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+      path.closePath();
+      break;
+  }
+  return path;
+}
+
+function paintShape(ctx, p) {
+  const path = shapePath(p);
+  if (p.fill) {
+    ctx.fillStyle = paintStyle(ctx, p.fill);
+    ctx.fill(path);
+  }
+  if (p.stroke && p.strokeWidth > 0) {
+    ctx.strokeStyle = paintStyle(ctx, p.stroke);
+    ctx.lineWidth = p.strokeWidth;
+    ctx.lineCap = p.lineCap || 'butt';
+    ctx.lineJoin = 'round';
+    ctx.stroke(path);
+  }
+}
+
+function paintText(ctx, p) {
+  ctx.font = `${p.weight === 'bold' ? 'bold ' : ''}${p.size}px system-ui, sans-serif`;
+  ctx.textAlign = p.align === 'middle' ? 'center' : p.align === 'end' ? 'right' : 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = p.fill ? paintStyle(ctx, p.fill) : '#000000';
+  ctx.fillText(p.text, 0, 0);
+}
+
+/** Source canvas for one pixels frame, one canvas pixel per art pixel. */
+function pixelsCanvas(layer, p) {
+  const rows = pixelRows(p, p.frame);
+  const key = `${layer.id}|${p.frame}|${JSON.stringify(p.colors)}`;
+  let canvas = caches.pixels.get(key);
+  if (canvas) return canvas;
+  const width = [...rows[0]].length;
+  canvas = el('canvas', { width, height: rows.length });
+  const g = canvas.getContext('2d');
+  const data = g.createImageData(width, rows.length);
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    const c = ch === '.' || ch === ' ' ? null : parseColor(p.colors[ch]);
+    if (!c) return;
+    const i = (y * width + x) * 4;
+    data.data.set([c.r, c.g, c.b, Math.round(c.a * 255)], i);
+  }));
+  g.putImageData(data, 0, 0);
+  if (caches.pixels.size > 300) caches.pixels.clear();
+  caches.pixels.set(key, canvas);
+  return canvas;
+}
+
+function paintPixels(ctx, layer, p) {
+  const source = pixelsCanvas(layer, p);
+  const size = p.pixel ?? 1;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(source, 0, 0, source.width * size, source.height * size);
+}
+
+/** Frame `index` of an asset as something drawImage can take, optionally tinted. */
+function imageSource(p) {
+  const image = app.images[p.asset];
+  if (!image) return null;
+  const { bitmap, frameWidth: fw, frameHeight: fh } = image;
+  const cols = Math.max(1, Math.floor(bitmap.width / fw));
+  const rowsCount = Math.max(1, Math.floor(bitmap.height / fh));
+  const index = p.frame % (cols * rowsCount);
+  const sx = (index % cols) * fw;
+  const sy = Math.floor(index / cols) * fh;
+
+  if (!p.tint) return { source: bitmap, sx, sy, fw, fh };
+
+  const key = `${p.asset}|${index}|${p.tint}`;
+  let canvas = caches.tint.get(key);
+  if (!canvas) {
+    canvas = el('canvas', { width: fw, height: fh });
+    const g = canvas.getContext('2d');
+    g.drawImage(bitmap, sx, sy, fw, fh, 0, 0, fw, fh);
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = p.tint;
+    g.fillRect(0, 0, fw, fh);
+    // Multiply also paints the transparent areas, so cut them back out.
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(bitmap, sx, sy, fw, fh, 0, 0, fw, fh);
+    if (caches.tint.size > 300) caches.tint.clear();
+    caches.tint.set(key, canvas);
+  }
+  return { source: canvas, sx: 0, sy: 0, fw, fh };
+}
+
+function paintImage(ctx, p) {
+  const img = imageSource(p);
+  if (!img) return;
+  ctx.imageSmoothingEnabled = !p.pixelated;
+  ctx.drawImage(img.source, img.sx, img.sy, img.fw, img.fh, 0, 0, p.w, p.h);
+}
+
+function drawLayers(ctx, layers, props, parentAlpha) {
+  for (const layer of layers) {
+    const p = props.get(layer.id);
+    if (!p || !p.visible || p.opacity <= 0) continue;
+    const alpha = parentAlpha * p.opacity;
+    const [px, py] = p.pivot;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = COMPOSITE[p.blend] || 'source-over';
+    ctx.translate(p.x + px, p.y + py);
+    ctx.rotate((p.rotate * Math.PI) / 180);
+    ctx.scale(p.scaleX, p.scaleY);
+    ctx.translate(-px, -py);
+    switch (p.type) {
+      case 'group': drawLayers(ctx, layer.children, props, alpha); break;
+      case 'text': paintText(ctx, p); break;
+      case 'image': paintImage(ctx, p); break;
+      case 'pixels': paintPixels(ctx, layer, p); break;
+      default: paintShape(ctx, p);
+    }
+    ctx.restore();
+  }
+}
+
+function drawTo(canvas, cssHeight, props) {
+  const { width, height } = app.char.canvas;
+  const cssWidth = (cssHeight * width) / height;
+  const ratio = dpr();
+  // Resizing a canvas resets it, so only do it when the size really changed.
+  const pxWidth = Math.max(1, Math.round(cssWidth * ratio));
+  const pxHeight = Math.max(1, Math.round(cssHeight * ratio));
+  if (canvas.width !== pxWidth) canvas.width = pxWidth;
+  if (canvas.height !== pxHeight) canvas.height = pxHeight;
+  canvas.style.width = `${cssWidth}px`;
+  canvas.style.height = `${cssHeight}px`;
+  const ctx = canvas.getContext('2d');
+  const scale = (cssHeight * ratio) / height;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  drawLayers(ctx, app.char.layers, props, 1);
+}
+
+function clearCanvas(canvas) {
+  canvas.width = 1;
+  canvas.height = 1;
+}
+
+// ----------------------------------------------------------- main loop
+
+function fakeLevel(t) {
+  const v = 0.55 + 0.45 * Math.sin(t * 9.3) * Math.sin(t * 2.9 + 2);
+  return Math.min(1, Math.max(0, v));
+}
+
+function currentProps(now, level) {
+  const inputs = { level };
+  const t = now - app.currentStart;
+  const props = evaluate(app.char, app.current, t, inputs, app.palette);
+  if (!app.previous) return props;
+  const next = app.char.states[app.current] || {};
+  const seconds = next.transition ?? DEFAULT_TRANSITION;
+  const k = seconds > 0 ? t / seconds : 1;
+  if (k >= 1) {
+    app.previous = null;
+    return props;
+  }
+  const before = evaluate(app.char, app.previous.name, now - app.previous.start, inputs, app.palette);
+  return mixResolved(before, props, k);
+}
+
+let frames = 0;
+let fpsStart = performance.now();
+
+function tick() {
+  const now = performance.now() / 1000;
+
+  if (app.cycling) {
+    const index = Math.floor((now - app.cycleStart) / CYCLE_SECONDS) % STATE_NAMES.length;
+    if (STATE_NAMES[index] !== app.state) setState(STATE_NAMES[index]);
+  }
+
+  let level = Number($('level').value);
+  if ($('fake').checked) {
+    level = fakeLevel(now);
+    $('level').value = level.toFixed(2);
+  }
+  $('levelValue').textContent = level.toFixed(2);
+
+  if (app.char) {
+    const props = currentProps(now, level);
+    drawTo($('small'), Number($('size').value), props);
+    drawTo($('large'), LARGE_HEIGHT, props);
+  } else {
+    clearCanvas($('small'));
+    clearCanvas($('large'));
+  }
+
+  frames++;
+  const elapsed = performance.now() - fpsStart;
+  if (elapsed >= 500) {
+    $('fps').textContent = `${Math.round((frames * 1000) / elapsed)} fps`;
+    frames = 0;
+    fpsStart = performance.now();
+  }
+  requestAnimationFrame(tick);
+}
+
+// ----------------------------------------------------------------- start
+
+buildStates();
+setupInputs();
+$('needServer').style.display = 'none';
+loadExample(EXAMPLES[0]);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
