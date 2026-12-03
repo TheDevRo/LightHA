@@ -205,6 +205,18 @@ class CharacterPackageTest {
         assertTrue(CharacterStore.ID_RE.matches(id))
     }
 
+    @Test fun theSdkExamplesInstall() {
+        val dir = listOf(File("../sdk/examples"), File("sdk/examples")).first { it.isDirectory }
+        val files = dir.listFiles { f -> f.name.endsWith(".json") || f.name.endsWith(".lhchar") }!!
+        assertTrue("expected the SDK's examples, found ${files.size}", files.size >= 3)
+        val s = store()
+        for (f in files) {
+            val c = try { s.install(f.readBytes()) } catch (e: CharacterImportException) { throw AssertionError("${f.name}: ${e.explain()}") }
+            assertNotNull(f.name, s.load(c.id))
+        }
+        assertTrue(s.list().size >= 3)
+    }
+
     @Test fun aDamagedInstallIsNotLoaded() {
         val s = store()
         val c = s.install(json().toByteArray())
