@@ -150,6 +150,10 @@ Each entity row shows a control that fits the domain: a switch for lights, switc
 
 Live camera video · map tiles · cards built from JavaScript templates (`button-card`, `config-template-card`) · `card_mod` on cards other than markdown · mDNS discovery · drag-and-drop editing · speaker grouping and media browsing.
 
+## Character SDK (preview)
+
+[`sdk/`](sdk/) is a standalone toolkit for designing assistant characters: a file format, a browser previewer, a validator and prompts for making one with AI. It is a preview and is not wired into the app yet.
+
 ## Project layout
 
 | File | What it does |
