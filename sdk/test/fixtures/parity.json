@@ -1,0 +1,60 @@
+{
+  "format": "lightha-character",
+  "version": 1,
+  "name": "Parity",
+  "description": "Uses every evaluated feature once, so the app's port can be checked number-for-number against lib/character.js. Not meant to look nice.",
+  "license": "CC0-1.0",
+  "canvas": { "width": 100, "height": 100 },
+  "palette": { "body": "#3366cc", "light": "#ffcc00", "dim": "#00000080" },
+  "layers": [
+    { "id": "bg", "type": "rect", "x": 0, "y": 0, "w": 100, "h": 100, "r": 10,
+      "fill": { "linear": [0, 0, 0, 100], "stops": [[0, "@body"], [1, "#000000"]] } },
+    { "id": "rig", "type": "group", "x": 50, "y": 50, "pivot": [0, 0], "children": [
+      { "id": "head", "type": "circle", "cx": 0, "cy": -10, "r": 20, "fill": "@body", "stroke": "@light", "strokeWidth": 2 },
+      { "id": "eye", "type": "ellipse", "cx": -6, "cy": -12, "rx": 3, "ry": 4, "fill": "@light" },
+      { "id": "mouth", "type": "rect", "x": -6, "y": 0, "w": 12, "h": 2, "r": 1, "fill": "@light" },
+      { "id": "antenna", "type": "path", "d": "M0 -30 L0 -40", "stroke": "@light", "strokeWidth": 2, "lineCap": "round" },
+      { "id": "shadow", "type": "polygon", "points": [[-20, 30], [20, 30], [0, 36]], "fill": "@dim", "opacity": 0.5 },
+      { "id": "label", "type": "text", "text": "hi", "x": 0, "y": 44, "size": 8, "fill": "#ffffff", "align": "middle", "visible": false },
+      { "id": "pix", "type": "pixels", "x": 20, "y": -30, "pixel": 2, "colors": { "X": "@light", "o": "#ff0000" },
+        "frames": [["X.X", ".o.", "X.X"], [".X.", "XoX", ".X."]] }
+    ] }
+  ],
+  "states": {
+    "idle": {
+      "waves": [
+        { "layer": "rig", "prop": "y", "shape": "sin", "period": 2.4, "amp": 3 },
+        { "layer": "rig", "prop": "scale", "shape": "sin", "period": 4, "amp": 0.03, "phase": 0.25 },
+        { "layer": "eye", "prop": "scaleY", "shape": "pulse", "period": 4, "amp": -0.9, "duty": 0.06 },
+        { "layer": "shadow", "prop": "opacity", "shape": "triangle", "period": 3, "amp": 0.2 }
+      ],
+      "tracks": [
+        { "layer": "pix", "prop": "frame", "keys": [[0, 0], [0.5, 1], [1, 0]] },
+        { "layer": "antenna", "prop": "stroke", "keys": [[0, "@light"], [1, "#ff0000"], [2, "@light"]], "ease": "linear" }
+      ]
+    },
+    "listening": {
+      "set": { "mouth": { "fill": "#00ff00" } },
+      "bind": [ { "layer": "head", "prop": "scale", "input": "level", "from": [0, 1], "to": [1, 1.2] } ],
+      "waves": [ { "layer": "rig", "prop": "rotate", "shape": "saw", "period": 1, "amp": 5, "by": "level" } ]
+    },
+    "thinking": {
+      "transition": 0.4,
+      "tracks": [
+        { "layer": "rig", "prop": "rotate", "keys": [[0, -8], [0.6, 8], [1.2, -8]], "ease": "inOut" },
+        { "layer": "eye", "prop": "rx", "keys": [[0, 3], [0.3, 5], [0.6, 3]], "ease": "in" },
+        { "layer": "head", "prop": "r", "keys": [[0, 20], [1, 22]], "ease": "out", "loop": false },
+        { "layer": "label", "prop": "visible", "keys": [[0, true], [0.5, false], [1, true]] }
+      ],
+      "waves": [ { "layer": "antenna", "prop": "opacity", "shape": "square", "period": 0.5, "amp": 0.5, "offset": 0.5 } ]
+    },
+    "speaking": {
+      "waves": [ { "layer": "mouth", "prop": "scaleY", "shape": "sin", "period": 0.3, "amp": 1.5, "offset": 2, "by": "level" } ],
+      "bind": [
+        { "layer": "mouth", "prop": "h", "input": "level", "from": [0, 1], "to": [2, 8] },
+        { "layer": "rig", "prop": "x", "input": "time", "from": [0, 10], "to": [0, 5], "clamp": false }
+      ],
+      "tracks": [ { "layer": "bg", "prop": "opacity", "keys": [[0, 1], [0.2, 0.6], [0.4, 1]], "ease": "step" } ]
+    }
+  }
+}

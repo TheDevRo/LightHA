@@ -1,0 +1,43 @@
+name: Character SDK
+
+on:
+  pull_request:
+    paths:
+      - 'sdk/**'
+      - 'app/src/test/resources/character-golden.json'
+      - '.github/workflows/sdk.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'sdk/**'
+      - 'app/src/test/resources/character-golden.json'
+      - '.github/workflows/sdk.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests
+        run: node --test sdk/test/*.test.mjs
+      - name: Validate the examples
+        run: |
+          set -e
+          for f in sdk/examples/*.json sdk/examples/*.lhchar; do
+            node sdk/tools/validate.mjs "$f"
+          done
+          node sdk/tools/validate.mjs sdk/examples/sprite-blob
+      - name: Pack the sprite sheet example
+        run: |
+          set -e
+          node sdk/tools/pack.mjs sdk/examples/sprite-blob "$RUNNER_TEMP/sprite-blob.lhchar"
+          node sdk/tools/validate.mjs "$RUNNER_TEMP/sprite-blob.lhchar"
+      # The app's Kotlin renderer is tested against this file, so it must match the library exactly.
+      - name: The app's reference output is up to date
+        run: |
+          node sdk/tools/golden.mjs
+          git diff --exit-code app/src/test/resources/character-golden.json || {
+            echo "::error::Run 'node sdk/tools/golden.mjs' and commit app/src/test/resources/character-golden.json"; exit 1; }
