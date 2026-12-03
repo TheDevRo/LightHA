@@ -150,6 +150,9 @@ class HaClient(private val baseUrl: String, @Volatile private var token: String,
             if (_status.value == Status.CONNECTED) it.id = send(type, fill)
         }
 
+    /** The current access token, renewed first if it is about to run out (for downloads from Home Assistant). */
+    suspend fun bearer(): String { ensureToken(); return token }
+
     /** Authenticated REST GET against HA (calendars and other endpoints the WebSocket API lacks). */
     suspend fun getJson(path: String): Any = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         ensureToken()
