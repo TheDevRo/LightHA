@@ -400,6 +400,7 @@ class MainActivity : ComponentActivity() {
                 ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: Log.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
             "command_reload" -> recreate()
             "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }) }
+            "command_character" -> lifecycleScope.launch { runCharacterCommand(data) }
             "TTS" -> { if (settings.announceWakesScreen) wakeScreen(); voice?.say(data.optString("tts_text"), settings.voicePipeline) }
             // As the Companion app: HA pauses or resumes the on-tablet wake word.
             "command_wake_word_detection" -> if (settings.remoteWakeControl) when (data.optString("command")) {
@@ -420,6 +421,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private var voice: Voice? = null
+
+    /** `command_character` from HA: install, switch or remove a custom assistant character. A failure is logged and shown as a short note. */
+    private suspend fun runCharacterCommand(data: JSONObject) {
+        val failure = try {
+            Log.i("Character", "command_character: " + Characters.apply(this, settings, ha, parseCharacterCommand(data, settings.haUrl)))
+            return
+        } catch (e: CharacterImportException) {
+            e.explain()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "Couldn't update the character: $e"
+        }
+        Log.w("Character", "command_character failed: $failure")
+        android.widget.Toast.makeText(this, failure, android.widget.Toast.LENGTH_LONG).show()
+    }
 
     /** The finished timer on screen ("10:00:00 timer finished"); null when none is ringing. */
     private val timerAlert = MutableStateFlow<String?>(null)
@@ -812,13 +829,14 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     val talking by voice.state.collectAsStateWithLifecycle()
     val level by voice.level.collectAsStateWithLifecycle()
     val look = lookFor(settings.assistantStyle) { k, d -> settings.look(k, d) }
+    val customLook = customLookFor(settings)
     if (settings.assistantCharacter && settings.assistantPlacement == 1) talking?.let { s ->
-        VoiceOverlay(s, level, onClose = voice::stop, foot = { AssistantFoot(settings.assistantStyle, s, level, settings.assistantSize, look) })
+        VoiceOverlay(s, level, onClose = voice::stop, foot = { AssistantFoot(settings.assistantStyle, s, level, settings.assistantSize, look, customLook) })
     } else if (settings.assistantCharacter) AssistantOverlay(
         talking, level, settings.assistantStyle, settings.assistantCorner, settings.assistantSize,
         showIdle = settings.assistantShowIdle, hideIdle = saver,
         canTalk = settings.voiceButton || settings.wakeWord.isNotEmpty(),
-        onTalk = { voice.start(settings.voicePipeline) }, onStop = voice::stop, look = look,
+        onTalk = { voice.start(settings.voicePipeline) }, onStop = voice::stop, look = look, custom = customLook,
     ) else talking?.let { VoiceOverlay(it, level, onClose = voice::stop) }
 
     if (dialing) {

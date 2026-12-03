@@ -150,9 +150,48 @@ Each entity row shows a control that fits the domain: a switch for lights, switc
 
 Live camera video · map tiles · cards built from JavaScript templates (`button-card`, `config-template-card`) · `card_mod` on cards other than markdown · mDNS discovery · drag-and-drop editing · speaker grouping and media browsing.
 
-## Character SDK (preview)
+## Custom characters
 
-[`sdk/`](sdk/) is a standalone toolkit for designing assistant characters: a file format, a browser previewer, a validator and prompts for making one with AI. It is a preview and is not wired into the app yet.
+[`sdk/`](sdk/README.md) is a toolkit for designing assistant characters: a file format (shapes, pixel art, PNG sprite sheets, with states for idle, listening, thinking, speaking and error), a browser previewer, a validator and prompts for making one with AI. The app can draw them in place of the Robot, Drone and Orb. Nothing changes until you import one.
+
+Three ways to get a character onto a tablet. Each takes a `.json` file, or a `.lhchar` / `.zip` when it has PNG pictures.
+
+1. **From a file:** Settings → Voice → Assistant character → **Import from file**, then pick it in the file chooser.
+2. **From a link:** the same page, **Import from a link** (an `http://` or `https://` address).
+3. **From Home Assistant:** put the file in `/config/www/lightha/` (served as `/local/lightha/`) and send `command_character` through the tablet's notify action:
+
+   ```yaml
+   action: notify.mobile_app_kitchen_tablet
+   data:
+     message: command_character
+     data:
+       url: /local/lightha/pip.lhchar
+   ```
+
+   `url` is an `http(s)` link, or a path starting with `/` that is resolved against your Home Assistant address (and only then, or for a link on that same host and port, is the tablet's Home Assistant token sent with the download). Also in `data`: `select: false` installs without switching to it, `enable: true` turns **Show an assistant character** on, `style: robot` (or `drone`, `orb`, or an installed character's id) just switches without downloading, and `remove: <installed id>` deletes one. The id is the character's name in lowercase plus 8 characters, shown in the log as `installed Pip (pip-1a2b3c4d)`.
+
+   For every tablet, a script that loops over your tablets' notify actions:
+
+   ```yaml
+   script:
+     lightha_character_everywhere:
+       sequence:
+         - repeat:
+             for_each:
+               - notify.mobile_app_kitchen_tablet
+               - notify.mobile_app_hallway_tablet
+             sequence:
+               - action: "{{ repeat.item }}"
+                 data:
+                   message: command_character
+                   data:
+                     url: /local/lightha/pip.lhchar
+                     enable: true
+   ```
+
+   Files in `/config/www` are public on your Home Assistant address: anyone who can reach it can download the character, so don't put anything private in one.
+
+Imports are checked before anything is saved: at most 8 MB and 64 files in a package, PNGs up to 2048 × 2048, no paths that leave the package, no links inside the file, and the same limits on layers, pixels and path length as the SDK's validator. A character with problems isn't installed and the first few are listed with where they are in the file. Up to 20 characters can be installed; importing the same file again replaces it. In Settings you can recolor a character's palette slots with the same swatches as the built-in ones and remove it. If one ever fails while drawing, the Robot is shown instead.
 
 ## Project layout
 
