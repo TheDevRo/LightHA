@@ -29,6 +29,8 @@ export const BLENDS = ['normal', 'add', 'screen', 'multiply'];
 export const EASES = ['linear', 'in', 'out', 'inOut', 'step'];
 export const PROPS = ['x', 'y', 'rotate', 'scale', 'scaleX', 'scaleY', 'opacity', 'frame', 'fill', 'stroke', 'visible', 'r', 'w', 'h', 'rx', 'ry'];
 export const INPUTS = ['level', 'time'];
+export const WAVE_SHAPES = ['sin', 'triangle', 'square', 'saw', 'pulse'];
+export const WAVE_MODULATORS = ['level', 'inverseLevel'];
 
 // Which state to use when the character does not define the requested one.
 const FALLBACK = {
@@ -57,7 +59,7 @@ const TYPE_KEYS = {
   image: ['asset', 'w', 'h', 'frame', 'pixelated', 'tint'],
   pixels: ['grid', 'frames', 'colors', 'pixel', 'frame'],
 };
-const STATE_KEYS = ['tracks', 'bind', 'set', 'transition'];
+const STATE_KEYS = ['tracks', 'waves', 'bind', 'set', 'transition'];
 
 const HEX_RE = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/;
 const SLOT_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
@@ -617,6 +619,7 @@ function checkStates(ctx, states) {
     }
     checkNum(ctx, state, 'transition', path, { min: 0, max: 10 });
     if (state.tracks !== undefined) checkTracks(ctx, state.tracks, `${path}/tracks`);
+    if (state.waves !== undefined) checkWaves(ctx, state.waves, `${path}/waves`);
     if (state.bind !== undefined) checkBinds(ctx, state.bind, `${path}/bind`);
     if (state.set !== undefined) checkSet(ctx, state.set, `${path}/set`);
   }
@@ -659,6 +662,31 @@ function checkTracks(ctx, tracks, path) {
         else checkValueForProp(ctx, t.prop, k[1], `${kp}/1`);
       }
     });
+  });
+}
+
+function checkWaves(ctx, waves, path) {
+  if (!Array.isArray(waves)) return ctx.err(path, 'must be an array');
+  if (waves.length > LIMITS.tracksPerState) ctx.err(path, `too many waves: ${waves.length} (max ${LIMITS.tracksPerState})`);
+  waves.forEach((w, i) => {
+    const p = `${path}/${i}`;
+    if (!isObj(w)) return ctx.err(p, 'a wave must be an object');
+    const layerOk = checkLayerRef(ctx, w, p);
+    const propOk = BINDABLE_PROPS.includes(w.prop);
+    if (!propOk) ctx.err(`${p}/prop`, `cannot wave '${w.prop}' (use: ${BINDABLE_PROPS.join(', ')})`);
+    if (layerOk && propOk) ctx.touched.add(`${w.layer}:${w.prop}`);
+    checkEnum(ctx, w, 'shape', p, WAVE_SHAPES);
+    checkNum(ctx, w, 'period', p, { required: true, above: 0, max: 600 });
+    checkNum(ctx, w, 'amp', p, { min: -10000, max: 10000 });
+    checkNum(ctx, w, 'offset', p, { min: -10000, max: 10000 });
+    checkNum(ctx, w, 'phase', p, { min: -1000, max: 1000 });
+    checkNum(ctx, w, 'duty', p, { min: 0, max: 1 });
+    checkEnum(ctx, w, 'by', p, WAVE_MODULATORS);
+    for (const key of Object.keys(w)) {
+      if (!['layer', 'prop', 'shape', 'period', 'amp', 'offset', 'phase', 'duty', 'by'].includes(key)) {
+        ctx.warn(`${p}/${esc(key)}`, `unknown property '${key}' (ignored)`);
+      }
+    }
   });
 }
 
@@ -769,6 +797,33 @@ function sampleTrack(track, t, palette) {
   return v0 + (v1 - v0) * k;
 }
 
+/**
+ * One repeating wave, -1..1 except `pulse` (0..1, a quick blink-style spike for `duty` of the period).
+ * `phase` is in periods (0.25 = a quarter period later). This is how the built-in characters move:
+ * bobbing, breathing, blinking and glowing are all waves, not hand-placed keyframes.
+ */
+export function waveShape(shape, x, duty = 0.1) {
+  const f = x - Math.floor(x); // 0..1 position within the period
+  switch (shape) {
+    case 'triangle': return 1 - 4 * Math.abs(f - 0.5);
+    case 'square': return f < 0.5 ? 1 : -1;
+    case 'saw': return 2 * f - 1;
+    case 'pulse': return f < duty ? Math.sin(Math.PI * (f / duty)) : 0;
+    default: return Math.sin(2 * Math.PI * f);
+  }
+}
+
+export function sampleWave(wave, t, level = 0) {
+  const raw = waveShape(wave.shape || 'sin', t / wave.period + (wave.phase ?? 0), wave.duty ?? 0.1);
+  let amp = wave.amp ?? 1;
+  if (wave.by === 'level') amp *= clamp(level, 0, 1);
+  else if (wave.by === 'inverseLevel') amp *= 1 - clamp(level, 0, 1);
+  // Waves combine like binds: added to x/y/rotate, multiplied into scale/opacity. So the neutral
+  // offset is 1 for the multiplied props, letting `{ "prop": "scale", "amp": 0.05 }` mean "breathe 5%".
+  const neutral = MULTIPLICATIVE_PROPS.includes(wave.prop) ? 1 : 0;
+  return (wave.offset ?? neutral) + amp * raw;
+}
+
 function mapBind(bind, input) {
   const [f0, f1] = bind.from;
   const [t0, t1] = bind.to;
@@ -822,14 +877,16 @@ export function evaluate(char, stateName, t, inputs = { level: 0 }, palette = ch
   const state = (char.states || {})[resolveState(char, stateName)] || {};
   const values = { level: inputs.level ?? 0, time: t };
   const tracks = new Map();
+  const waves = new Map();
   const binds = new Map();
   for (const tr of state.tracks || []) push(tracks, tr.layer, tr);
+  for (const w of state.waves || []) push(waves, w.layer, w);
   for (const b of state.bind || []) push(binds, b.layer, b);
 
   const out = new Map();
   const walk = (layers) => {
     for (const layer of layers) {
-      out.set(layer.id, evaluateLayer(layer, state, tracks.get(layer.id), binds.get(layer.id), t, values, palette));
+      out.set(layer.id, evaluateLayer(layer, state, tracks.get(layer.id), waves.get(layer.id), binds.get(layer.id), t, values, palette));
       if (Array.isArray(layer.children)) walk(layer.children);
     }
   };
@@ -842,7 +899,7 @@ function push(map, key, value) {
   map.get(key).push(value);
 }
 
-function evaluateLayer(layer, state, tracks = [], binds = [], t, values, palette) {
+function evaluateLayer(layer, state, tracks = [], waves = [], binds = [], t, values, palette) {
   const p = baseProps(layer);
   const overrides = (state.set && state.set[layer.id]) || {};
   for (const [prop, value] of Object.entries(overrides)) setProp(p, prop, value);
@@ -850,6 +907,9 @@ function evaluateLayer(layer, state, tracks = [], binds = [], t, values, palette
   for (const track of tracks) {
     const value = sampleTrack(track, t, palette);
     if (value !== undefined) setProp(p, track.prop, value);
+  }
+  for (const wave of waves) {
+    bindProp(p, wave.prop, sampleWave(wave, t, values.level));
   }
   for (const bind of binds) {
     bindProp(p, bind.prop, mapBind(bind, values[bind.input]));

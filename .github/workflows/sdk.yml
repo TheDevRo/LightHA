@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'sdk/**'
+      - 'app/src/test/resources/character-golden.json'
       - '.github/workflows/sdk.yml'
   push:
     branches: [main]
     paths:
       - 'sdk/**'
+      - 'app/src/test/resources/character-golden.json'
       - '.github/workflows/sdk.yml'
 
 jobs:
@@ -27,3 +29,9 @@ jobs:
           for f in sdk/examples/*.json; do
             node sdk/tools/validate.mjs "$f"
           done
+      # The app's Kotlin renderer is tested against this file, so it must match the library exactly.
+      - name: The app's reference output is up to date
+        run: |
+          node sdk/tools/golden.mjs
+          git diff --exit-code app/src/test/resources/character-golden.json || {
+            echo "::error::Run 'node sdk/tools/golden.mjs' and commit app/src/test/resources/character-golden.json"; exit 1; }
