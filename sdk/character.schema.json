@@ -170,6 +170,25 @@
             }
           }
         },
+        "waves": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["layer", "prop", "period"],
+            "properties": {
+              "layer": { "type": "string" },
+              "prop": { "enum": ["x", "y", "rotate", "scale", "scaleX", "scaleY", "opacity", "frame", "r", "w", "h", "rx", "ry"] },
+              "shape": { "enum": ["sin", "triangle", "square", "saw", "pulse"] },
+              "period": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 },
+              "amp": { "type": "number", "minimum": -10000, "maximum": 10000 },
+              "offset": { "type": "number", "minimum": -10000, "maximum": 10000 },
+              "phase": { "type": "number", "minimum": -1000, "maximum": 1000 },
+              "duty": { "type": "number", "minimum": 0, "maximum": 1 },
+              "by": { "enum": ["level", "inverseLevel"] }
+            }
+          }
+        },
         "bind": {
           "type": "array",
           "items": {

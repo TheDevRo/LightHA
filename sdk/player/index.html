@@ -124,7 +124,7 @@
 <script type="module">
 import { validate, evaluate, resolveState, mixResolved, readZip, parseColor, pixelRows, STATE_NAMES } from '../lib/character.js';
 
-const EXAMPLES = ['robot.json', 'cat.json', 'pixel-ghost.json'];
+const EXAMPLES = ['builtin-robot.json', 'builtin-drone.json', 'builtin-orb.json', 'robot.json', 'cat.json', 'pixel-ghost.json', 'sprite-blob.lhchar'];
 const LARGE_HEIGHT = 512;
 const CYCLE_SECONDS = 3;
 const DEFAULT_TRANSITION = 0.2;
@@ -222,7 +222,12 @@ async function loadExample(name) {
   try {
     const res = await fetch(`../examples/${name}`);
     if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
-    await loadCharacter(await res.json(), undefined);
+    if (/\.(zip|lhchar)$/i.test(name)) {
+      const { json, files } = await readZip(await res.arrayBuffer());
+      await loadCharacter(json, files);
+    } else {
+      await loadCharacter(await res.json(), undefined);
+    }
   } catch (e) {
     $('fileProblem').textContent = `Could not load example: ${e.message}`;
   }
@@ -292,7 +297,7 @@ function setupInputs() {
 
   const select = $('examples');
   select.append(el('option', { value: '', textContent: 'Choose an example...' }));
-  for (const name of EXAMPLES) select.append(el('option', { value: name, textContent: name.replace('.json', '') }));
+  for (const name of EXAMPLES) select.append(el('option', { value: name, textContent: name.replace(/\.(json|lhchar)$/, '') }));
   select.addEventListener('change', () => select.value && loadExample(select.value));
 
   $('resetColors').addEventListener('click', resetColors);

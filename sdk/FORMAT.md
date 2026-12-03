@@ -182,13 +182,58 @@ A bind connects a property to a live number, mapped in a straight line from a ra
 - Only numeric properties can be bound (not `fill`, `stroke`, `visible`).
 - How it combines with the track (or the layer's own value): for `x`, `y`, `rotate` the bind is **added**. For `scale`, `scaleX`, `scaleY` and `opacity` it is **multiplied**. For anything else it **replaces** the value.
 
+### `waves`: repeating motion
+
+A wave makes a property swing back and forth forever, with no keyframes. It is how the built-in Robot, Drone and Orb move: bobbing, breathing, blinking and glowing are all waves.
+
+`{ "layer": "body", "prop": "y", "period": 3, "amp": 2 }` means "move up and down 2 units, once every 3 seconds".
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `layer`, `prop` | required | Which layer and which numeric property: `x`, `y`, `rotate`, `scale`, `scaleX`, `scaleY`, `opacity`, `frame`, `r`, `w`, `h`, `rx`, `ry` (not colors or `visible`). |
+| `period` | required | Seconds for one full cycle. More than 0, at most 600. |
+| `shape` | `sin` | `sin` (smooth), `triangle` (linear back and forth), `square` (jumps between two values), `saw` (rises, then jumps back), or `pulse`. |
+| `amp` | 1 | How far it swings from the middle. Negative flips it. |
+| `offset` | 1 for `scale`, `scaleX`, `scaleY` and `opacity`, otherwise 0 | The middle value. |
+| `phase` | 0 | Start later, measured in periods: `0.25` starts a quarter cycle in, `0.5` is exactly opposite. |
+| `duty` | 0.1 | `pulse` only: the fraction of the period the pulse lasts. |
+| `by` | none | `level`: the swing is `amp` times the voice level (still when silent). `inverseLevel`: `amp` times (1 minus level). |
+
+- Every shape swings between `offset - amp` and `offset + amp`, except `pulse`, which sits at 0 and makes a single smooth bump up to 1 at the start of each period, lasting `duty` of it (so `amp` is the height of the bump). It is meant for blinks.
+- Waves are applied after tracks and before binds, and combine like binds: for `x`, `y` and `rotate` the wave is **added**; for `scale`, `scaleX`, `scaleY` and `opacity` it is **multiplied** in (which is why their default `offset` is 1, so `amp: 0.05` means "5 percent"); for `r`, `w`, `h`, `rx`, `ry` and `frame` it **replaces** the value.
+- Time is seconds since the state started, like `time` binds. A state can have up to 200 waves.
+
+Four recipes:
+
+```json
+{ "layer": "body", "prop": "y", "period": 3.5, "amp": 2 }
+```
+**Bob.** Floats up and down 2 units every 3.5 seconds.
+
+```json
+{ "layer": "body", "prop": "scale", "period": 4, "amp": 0.03 }
+```
+**Breathe.** Grows and shrinks 3 percent every 4 seconds.
+
+```json
+{ "layer": "eyes", "prop": "scaleY", "shape": "pulse", "period": 3.6, "duty": 0.04, "offset": 1, "amp": -0.9 }
+```
+**Blink.** Once every 3.6 seconds the eyes squash to 10 percent height for a moment (`pulse` goes 0 to 1 to 0, `amp` of -0.9 turns that into 1 to 0.1 to 1).
+
+```json
+{ "layer": "mouth", "prop": "scaleY", "period": 0.25, "offset": 1, "amp": 0.6, "by": "level" }
+```
+**Talk with the voice.** The mouth flaps four times a second, by up to 60 percent of its height when the voice is loud, and sits still when it is silent. Combine it with a `bind` on the same prop to also open the mouth wider with loudness (the two multiply). Keep `amp` below the `offset` when `by` is used on a scale, or the shape would flip upside down.
+
+The built-in characters are written this way: see [`examples/builtin-robot.json`](examples/builtin-robot.json), [`builtin-drone.json`](examples/builtin-drone.json) and [`builtin-orb.json`](examples/builtin-orb.json), and use them as templates.
+
 ### `transition`
 
 Per state, optional: how many seconds to cross-fade from the previous state when entering this one (default 0.2, 0 to 10).
 
 ### Order of evaluation
 
-For each layer: the layer's own values, then the state's `set`, then its `tracks`, then its `bind`s. Colors resolve against the current palette last.
+For each layer: the layer's own values, then the state's `set`, then its `tracks`, then its `waves`, then its `bind`s. Colors resolve against the current palette last.
 
 ## Limits
 
@@ -212,7 +257,11 @@ These keep characters safe and smooth on a 2014 tablet. Breaking one is an **err
 ```
 node sdk/tools/validate.mjs my-character.json
 node sdk/tools/validate.mjs my-character.lhchar
+node sdk/tools/validate.mjs my-character-folder      # as if packed
+node sdk/tools/pack.mjs my-character-folder my-character.lhchar
 ```
+
+`pack.mjs` runs the same checks (including the PNG files), refuses to write anything if there is an error, and otherwise writes a `.lhchar` holding only `character.json` and the PNGs it uses.
 
 Each problem is shown with a JSON path such as `/layers/3/fill`, which is the 4th layer's `fill`. The exit code is 1 if there is any error. The previewer runs the same checks.
 

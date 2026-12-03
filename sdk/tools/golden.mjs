@@ -16,6 +16,10 @@ const sources = {
   robot: 'examples/robot.json',
   cat: 'examples/cat.json',
   'pixel-ghost': 'examples/pixel-ghost.json',
+  'builtin-robot': 'examples/builtin-robot.json',
+  'builtin-drone': 'examples/builtin-drone.json',
+  'builtin-orb': 'examples/builtin-orb.json',
+  'sprite-blob': 'examples/sprite-blob/character.json',
 };
 const times = [0, 0.37, 1.9, 7.3];
 const levels = [0, 0.6];
