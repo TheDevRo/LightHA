@@ -1,0 +1,197 @@
+{
+  "format": "lightha-character",
+  "version": 1,
+  "name": "Built-in Drone",
+  "author": "LightHA",
+  "description": "The app's built-in Drone rebuilt as an SDK file: same shapes, proportions, colors and per-state motion (hovering, rolling, spinning rotors, a screen face), in the default look (two rotors, round eyes). Approximations: the rotor blur flicker is a triangle wave instead of |sin|; the listening/speaking waveform is a row of 15 dots at the original line's points instead of a connected line; blinking is a smooth dip instead of an instant snap; the speaking shadow follows the voice with a small scale instead of a size offset. Palette: 'light' is the accent (the app uses its theme accent), 'body' and 'bodyDark' are the two ends of the shell gradient. Start from this file to make a character that moves like the built-ins.",
+  "license": "CC0-1.0",
+  "canvas": { "width": 120, "height": 140 },
+  "palette": {
+    "body": "#E9EBEF",
+    "bodyDark": "#AEB3BD",
+    "light": "#FFB74D",
+    "alert": "#E57373",
+    "metalLight": "#8C919B",
+    "trim": "#6A707C",
+    "screen": "#0B0C0F"
+  },
+  "layers": [
+    { "id": "shadow", "type": "ellipse", "cx": 60, "cy": 134, "rx": 26, "ry": 4, "fill": "#000000" },
+    {
+      "id": "drone",
+      "type": "group",
+      "pivot": [60, 60],
+      "children": [
+        { "id": "blurL", "type": "ellipse", "cx": 14, "cy": 50, "rx": 11, "ry": 3, "fill": "@light", "opacity": 0.45 },
+        { "id": "blurR", "type": "ellipse", "cx": 106, "cy": 50, "rx": 11, "ry": 3, "fill": "@light", "opacity": 0.45 },
+        { "id": "bladeL", "type": "rect", "x": 14, "y": 50, "w": 20, "h": 6, "r": 3, "fill": "@metalLight" },
+        { "id": "bladeR", "type": "rect", "x": 86, "y": 50, "w": 20, "h": 6, "r": 3, "fill": "@metalLight" },
+        { "id": "mountL", "type": "rect", "x": 11, "y": 44, "w": 6, "h": 8, "r": 2, "fill": "@trim" },
+        { "id": "mountR", "type": "rect", "x": 103, "y": 44, "w": 6, "h": 8, "r": 2, "fill": "@trim" },
+        { "id": "shell", "type": "rect", "x": 26, "y": 30, "w": 68, "h": 56, "r": 22, "fill": { "linear": [0, 0, 0, 56], "stops": [[0, "@body"], [1, "@bodyDark"]] } },
+        { "id": "screen", "type": "rect", "x": 32, "y": 37, "w": 56, "h": 38, "r": 13, "fill": "@screen" },
+        {
+          "id": "eyes",
+          "type": "group",
+          "children": [
+            { "id": "eyeL", "type": "rect", "x": 42, "y": 47, "w": 12, "h": 14, "r": 5, "fill": "@light" },
+            { "id": "eyeR", "type": "rect", "x": 66, "y": 47, "w": 12, "h": 14, "r": 5, "fill": "@light" }
+          ]
+        },
+        {
+          "id": "trace",
+          "type": "group",
+          "visible": false,
+          "children": [
+            { "id": "d0", "type": "circle", "cx": 38, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d1", "type": "circle", "cx": 41.1429, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d2", "type": "circle", "cx": 44.2857, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d3", "type": "circle", "cx": 47.4286, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d4", "type": "circle", "cx": 50.5714, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d5", "type": "circle", "cx": 53.7143, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d6", "type": "circle", "cx": 56.8571, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d7", "type": "circle", "cx": 60, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d8", "type": "circle", "cx": 63.1429, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d9", "type": "circle", "cx": 66.2857, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d10", "type": "circle", "cx": 69.4286, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d11", "type": "circle", "cx": 72.5714, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d12", "type": "circle", "cx": 75.7143, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d13", "type": "circle", "cx": 78.8571, "cy": 56, "r": 1.6, "fill": "@light" },
+            { "id": "d14", "type": "circle", "cx": 82, "cy": 56, "r": 1.6, "fill": "@light" }
+          ]
+        },
+        { "id": "spinner", "type": "path", "d": "M72 56 A12 12 0 1 1 54 45.6077", "pivot": [60, 56], "stroke": "@light", "strokeWidth": 4, "lineCap": "round", "visible": false },
+        {
+          "id": "bang",
+          "type": "group",
+          "visible": false,
+          "children": [
+            { "id": "bangBar", "type": "path", "d": "M60 43 L60 59", "stroke": "@alert", "strokeWidth": 5, "lineCap": "round" },
+            { "id": "bangDot", "type": "circle", "cx": 60, "cy": 68, "r": 3, "fill": "@alert" }
+          ]
+        },
+        { "id": "scan", "type": "rect", "x": 34, "y": 38, "w": 52, "h": 2, "fill": "@light", "opacity": 0.12 },
+        { "id": "glow", "type": "ellipse", "cx": 60, "cy": 90, "rx": 12, "ry": 3.5, "fill": "@light" },
+        { "id": "bar", "type": "rect", "x": 44, "y": 84, "w": 32, "h": 5, "r": 2.5, "fill": "@metalLight" },
+        { "id": "cone", "type": "polygon", "points": [[50, 92], [70, 92], [80, 126], [40, 126]], "fill": "@light", "visible": false }
+      ]
+    }
+  ],
+  "states": {
+    "idle": {
+      "set": { "glow": { "opacity": 0.5 } },
+      "waves": [
+        { "layer": "drone", "prop": "y", "period": 4.18879, "amp": 4 },
+        { "layer": "drone", "prop": "rotate", "period": 5.712, "amp": 2 },
+        { "layer": "shadow", "prop": "rx", "period": 4.18879, "offset": 26, "amp": -4.8 },
+        { "layer": "shadow", "prop": "opacity", "period": 4.18879, "offset": 0.4, "amp": -0.08 },
+        { "layer": "blurL", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": 5 },
+        { "layer": "blurR", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": -5 },
+        { "layer": "eyes", "prop": "x", "period": 8.976, "amp": 3 },
+        { "layer": "eyeL", "prop": "h", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 14, "amp": -12 },
+        { "layer": "eyeL", "prop": "y", "shape": "pulse", "period": 3.6, "duty": 0.0389, "amp": 6 },
+        { "layer": "eyeR", "prop": "h", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 14, "amp": -12 },
+        { "layer": "eyeR", "prop": "y", "shape": "pulse", "period": 3.6, "duty": 0.0389, "amp": 6 },
+        { "layer": "scan", "prop": "y", "shape": "saw", "period": 1.8, "offset": 18, "amp": 18 }
+      ]
+    },
+    "listening": {
+      "set": { "eyes": { "visible": false }, "trace": { "visible": true }, "cone": { "visible": true } },
+      "waves": [
+        { "layer": "drone", "prop": "y", "period": 2.856, "amp": 3 },
+        { "layer": "drone", "prop": "rotate", "period": 5.712, "amp": 2 },
+        { "layer": "shadow", "prop": "rx", "period": 2.856, "offset": 26, "amp": -3.6 },
+        { "layer": "shadow", "prop": "opacity", "period": 2.856, "offset": 0.4, "amp": -0.06 },
+        { "layer": "blurL", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": 5 },
+        { "layer": "blurR", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": -5 },
+        { "layer": "scan", "prop": "y", "shape": "saw", "period": 1.8, "offset": 18, "amp": 18 },
+        { "layer": "d1", "prop": "y", "period": 0.5236, "phase": 0.2069, "amp": 3.115, "by": "level" },
+        { "layer": "d2", "prop": "y", "period": 0.5236, "phase": 0.4138, "amp": 6.075, "by": "level" },
+        { "layer": "d3", "prop": "y", "period": 0.5236, "phase": 0.6207, "amp": 8.729, "by": "level" },
+        { "layer": "d4", "prop": "y", "period": 0.5236, "phase": 0.8276, "amp": 10.945, "by": "level" },
+        { "layer": "d5", "prop": "y", "period": 0.5236, "phase": 1.0345, "amp": 12.614, "by": "level" },
+        { "layer": "d6", "prop": "y", "period": 0.5236, "phase": 1.2414, "amp": 13.649, "by": "level" },
+        { "layer": "d7", "prop": "y", "period": 0.5236, "phase": 1.4483, "amp": 14, "by": "level" },
+        { "layer": "d8", "prop": "y", "period": 0.5236, "phase": 1.6552, "amp": 13.649, "by": "level" },
+        { "layer": "d9", "prop": "y", "period": 0.5236, "phase": 1.8621, "amp": 12.614, "by": "level" },
+        { "layer": "d10", "prop": "y", "period": 0.5236, "phase": 2.069, "amp": 10.945, "by": "level" },
+        { "layer": "d11", "prop": "y", "period": 0.5236, "phase": 2.2759, "amp": 8.729, "by": "level" },
+        { "layer": "d12", "prop": "y", "period": 0.5236, "phase": 2.4828, "amp": 6.075, "by": "level" },
+        { "layer": "d13", "prop": "y", "period": 0.5236, "phase": 2.6897, "amp": 3.115, "by": "level" }
+      ],
+      "bind": [
+        { "layer": "glow", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.6, 1] },
+        { "layer": "cone", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.08, 0.28] }
+      ]
+    },
+    "thinking": {
+      "set": { "eyes": { "visible": false }, "spinner": { "visible": true } },
+      "waves": [
+        { "layer": "drone", "prop": "y", "period": 2.856, "amp": 3 },
+        { "layer": "drone", "prop": "rotate", "period": 4.18879, "amp": 6 },
+        { "layer": "shadow", "prop": "rx", "period": 2.856, "offset": 26, "amp": -3.6 },
+        { "layer": "shadow", "prop": "opacity", "period": 2.856, "offset": 0.4, "amp": -0.06 },
+        { "layer": "blurL", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": 5 },
+        { "layer": "blurR", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": -5 },
+        { "layer": "spinner", "prop": "rotate", "shape": "saw", "period": 1.2566, "phase": 0.5, "amp": 180 },
+        { "layer": "scan", "prop": "y", "shape": "saw", "period": 1.8, "offset": 18, "amp": 18 }
+      ],
+      "bind": [
+        { "layer": "glow", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.6, 1] }
+      ]
+    },
+    "speaking": {
+      "set": { "eyes": { "visible": false }, "trace": { "visible": true } },
+      "waves": [
+        { "layer": "drone", "prop": "y", "period": 2.856, "amp": 3 },
+        { "layer": "drone", "prop": "rotate", "period": 5.712, "amp": 2 },
+        { "layer": "shadow", "prop": "rx", "period": 2.856, "offset": 26, "amp": -3.6 },
+        { "layer": "shadow", "prop": "opacity", "period": 2.856, "offset": 0.4, "amp": -0.06 },
+        { "layer": "blurL", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": 5 },
+        { "layer": "blurR", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 11, "amp": -5 },
+        { "layer": "scan", "prop": "y", "shape": "saw", "period": 1.8, "offset": 18, "amp": 18 },
+        { "layer": "d1", "prop": "y", "period": 0.34907, "phase": 0.2069, "amp": 3.56, "by": "level" },
+        { "layer": "d2", "prop": "y", "period": 0.34907, "phase": 0.4138, "amp": 6.942, "by": "level" },
+        { "layer": "d3", "prop": "y", "period": 0.34907, "phase": 0.6207, "amp": 9.976, "by": "level" },
+        { "layer": "d4", "prop": "y", "period": 0.34907, "phase": 0.8276, "amp": 12.509, "by": "level" },
+        { "layer": "d5", "prop": "y", "period": 0.34907, "phase": 1.0345, "amp": 14.416, "by": "level" },
+        { "layer": "d6", "prop": "y", "period": 0.34907, "phase": 1.2414, "amp": 15.598, "by": "level" },
+        { "layer": "d7", "prop": "y", "period": 0.34907, "phase": 1.4483, "amp": 16, "by": "level" },
+        { "layer": "d8", "prop": "y", "period": 0.34907, "phase": 1.6552, "amp": 15.598, "by": "level" },
+        { "layer": "d9", "prop": "y", "period": 0.34907, "phase": 1.8621, "amp": 14.416, "by": "level" },
+        { "layer": "d10", "prop": "y", "period": 0.34907, "phase": 2.069, "amp": 12.509, "by": "level" },
+        { "layer": "d11", "prop": "y", "period": 0.34907, "phase": 2.2759, "amp": 9.976, "by": "level" },
+        { "layer": "d12", "prop": "y", "period": 0.34907, "phase": 2.4828, "amp": 6.942, "by": "level" },
+        { "layer": "d13", "prop": "y", "period": 0.34907, "phase": 2.6897, "amp": 3.56, "by": "level" }
+      ],
+      "bind": [
+        { "layer": "drone", "prop": "y", "input": "level", "from": [0, 1], "to": [0, -2] },
+        { "layer": "shadow", "prop": "scaleX", "input": "level", "from": [0, 1], "to": [1, 1.0923] },
+        { "layer": "shadow", "prop": "opacity", "input": "level", "from": [0, 1], "to": [1, 1.1] },
+        { "layer": "glow", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.6, 1] }
+      ]
+    },
+    "error": {
+      "set": {
+        "drone": { "rotate": -8 },
+        "eyes": { "visible": false },
+        "bang": { "visible": true },
+        "blurL": { "fill": "@alert" },
+        "blurR": { "fill": "@alert" },
+        "scan": { "fill": "@alert" },
+        "glow": { "fill": "@alert" }
+      },
+      "waves": [
+        { "layer": "drone", "prop": "y", "period": 0.25133, "amp": 1.5 },
+        { "layer": "shadow", "prop": "rx", "period": 0.25133, "offset": 26, "amp": -1.8 },
+        { "layer": "shadow", "prop": "opacity", "period": 0.25133, "offset": 0.4, "amp": -0.03 },
+        { "layer": "blurL", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 3.3, "amp": 1.5 },
+        { "layer": "blurR", "prop": "rx", "shape": "triangle", "period": 0.05236, "offset": 3.3, "amp": -1.5 },
+        { "layer": "scan", "prop": "y", "shape": "saw", "period": 1.8, "offset": 18, "amp": 18 }
+      ],
+      "bind": [
+        { "layer": "glow", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.6, 1] }
+      ]
+    }
+  }
+}
