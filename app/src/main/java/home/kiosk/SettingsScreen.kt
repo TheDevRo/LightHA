@@ -572,8 +572,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Show an assistant character", settings.assistantCharacter) { settings.assistantCharacter = it }
                 Text("A small animated helper pops up in a corner with the conversation, instead of the bubble at the bottom.", color = TextDim, fontSize = 13.sp)
                 if (settings.assistantCharacter) {
-                    Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb"), settings.assistantStyle) { settings.assistantStyle = it }
-                    AssistantCustomize(settings)
+                    CharacterPicker(settings)
                     Choices(listOf(0 to "Corner", 1 to "In the bottom bubble"), settings.assistantPlacement) { settings.assistantPlacement = it }
                     Text("Corner: it pops up beside the dashboard with its own speech bubble. In the bottom bubble: it takes the place of the colour bar under the reply.", color = TextDim, fontSize = 13.sp)
                     if (settings.assistantPlacement == 0) Choices(listOf(0 to "Bottom right", 1 to "Bottom left"), settings.assistantCorner) { settings.assistantCorner = it }
@@ -807,7 +806,7 @@ private fun Swatches(colors: List<Color>, selected: Int, pick: (Int) -> Unit) {
 /** The selected character's colours and parts with a live preview that cycles through its states. Each character keeps its own. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AssistantCustomize(settings: Settings) {
+internal fun AssistantCustomize(settings: Settings) {
     val style = settings.assistantStyle
     val opts = assistantOptions(style)
     val look = lookFor(style) { k, d -> settings.look(k, d) }
@@ -847,7 +846,7 @@ private fun AssistantCustomize(settings: Settings) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Choices(options: List<Pair<Int, String>>, selected: Int, pick: (Int) -> Unit) {
+internal fun Choices(options: List<Pair<Int, String>>, selected: Int, pick: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (value, label) ->
             val on = value == selected

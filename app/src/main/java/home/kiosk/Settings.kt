@@ -123,6 +123,10 @@ class Settings(private val prefs: SharedPreferences) {
     var assistantShowIdle by bool("assistant_show_idle", false)
     /** Where the character lives: 0 = in a corner with its own speech bubble, 1 = in the bottom bubble instead of the colour bar. */
     var assistantPlacement by int("assistant_placement", 0)
+    /** An installed custom character (see [CharacterStore]) drawn instead of [assistantStyle]; empty = none, the built-in one. */
+    var assistantCustom by string("assistant_custom", "")
+    /** Bumped whenever a custom character is installed or removed, so lists and previews reload. */
+    val characterRev = mutableStateOf(0)
     private val looks = HashMap<String, MutableState<Int>>()
     private fun lookState(key: String, def: Int) = looks.getOrPut(key) { mutableStateOf(prefs.getInt(key, def)) }
     /** One of the character's customize options (see [assistantOptions]) by pref key; [def] is today's look. */

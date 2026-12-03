@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -454,11 +455,22 @@ private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float,
 }
 
 /**
+ * One animated character: a custom one when [custom] is given (and drawing it works), otherwise the built-in [style].
+ * If a custom character fails while evaluating or drawing it, the built-in Robot is shown instead.
+ */
+@Composable
+fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: Int, modifier: Modifier = Modifier, look: AssistantLook = AssistantLook(), custom: CustomLook? = null) {
+    var failed by remember(custom?.loaded) { mutableStateOf(false) }
+    if (custom != null && !failed) CustomCharacter(custom, mode, mic, heightDp, modifier, onFailed = { failed = true })
+    else BuiltInCharacter(if (custom != null) ASSISTANT_ROBOT else style, mode, mic, heightDp, modifier, if (custom != null) AssistantLook() else look)
+}
+
+/**
  * One animated character in a 120x140 box scaled to [heightDp]. A single frame clock drives it and only runs while it's
  * composed; with nothing going on ([AssistantMode.IDLE]) it ticks at about 10 fps to spare old tablets' batteries.
  */
 @Composable
-fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: Int, modifier: Modifier = Modifier, look: AssistantLook = AssistantLook()) {
+private fun BuiltInCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: Int, modifier: Modifier = Modifier, look: AssistantLook = AssistantLook()) {
     val modeNow by rememberUpdatedState(mode)
     val micNow by rememberUpdatedState(mic)
     val brushes = remember(look, style) { LookBrushes(look, style) }
@@ -494,11 +506,11 @@ private val PreviewNames = arrayOf("Idle", "Listening", "Thinking", "Speaking")
 
 /** [AssistantCharacter] for Settings: walks through idle, listening, thinking and speaking every two seconds, naming the state. */
 @Composable
-fun AssistantPreview(style: Int, look: AssistantLook) {
+fun AssistantPreview(style: Int, look: AssistantLook, custom: CustomLook? = null) {
     var step by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(2000); step = (step + 1) % PreviewModes.size } }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        AssistantCharacter(style, PreviewModes[step], 0.6f, 96, look = look)
+        AssistantCharacter(style, PreviewModes[step], 0.6f, 96, look = look, custom = custom)
         Text(PreviewNames[step], color = TextDim, fontSize = 12.sp)
     }
 }
@@ -511,7 +523,7 @@ fun AssistantPreview(style: Int, look: AssistantLook) {
 @Composable
 fun AssistantOverlay(
     s: VoiceState?, level: Float, style: Int, corner: Int, size: Int, showIdle: Boolean, hideIdle: Boolean,
-    canTalk: Boolean, onTalk: () -> Unit, onStop: () -> Unit, look: AssistantLook = AssistantLook(),
+    canTalk: Boolean, onTalk: () -> Unit, onStop: () -> Unit, look: AssistantLook = AssistantLook(), custom: CustomLook? = null,
 ) {
     val visible = s != null || (showIdle && !hideIdle)
     val pop by animateFloatAsState(if (visible) 1f else 0f, tween(200), label = "assistantPop")
@@ -547,7 +559,7 @@ fun AssistantOverlay(
                     Modifier.clickable(remember { MutableInteractionSource() }, null) {
                         if (s != null) onStop() else if (visible && canTalk) onTalk()
                     },
-                ) { AssistantCharacter(style, assistantMode(s), level, h, look = look) }
+                ) { AssistantCharacter(style, assistantMode(s), level, h, look = look, custom = custom) }
             }
             if (right) { say(); face() } else { face(); say() }
         }
@@ -556,9 +568,9 @@ fun AssistantOverlay(
 
 /** The character centred at the foot of [VoiceOverlay], in place of its colour bar. */
 @Composable
-fun AssistantFoot(style: Int, s: VoiceState, level: Float, size: Int, look: AssistantLook = AssistantLook()) {
+fun AssistantFoot(style: Int, s: VoiceState, level: Float, size: Int, look: AssistantLook = AssistantLook(), custom: CustomLook? = null) {
     Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
-        AssistantCharacter(style, assistantMode(s), level, assistantFootHeightDp(size), look = look)
+        AssistantCharacter(style, assistantMode(s), level, assistantFootHeightDp(size), look = look, custom = custom)
     }
 }
 
