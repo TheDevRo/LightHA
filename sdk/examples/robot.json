@@ -1,0 +1,92 @@
+{
+  "format": "lightha-character",
+  "version": 1,
+  "name": "Robot",
+  "author": "LightHA",
+  "description": "A friendly little robot. Its mouth follows the voice level.",
+  "license": "CC0-1.0",
+  "canvas": { "width": 120, "height": 140 },
+  "palette": {
+    "body": "#9aa5b1",
+    "light": "#56ccf2",
+    "face": "#1d2430",
+    "accent": "#f2994a",
+    "alert": "#eb5757"
+  },
+  "layers": [
+    { "id": "shadow", "type": "ellipse", "cx": 60, "cy": 133, "rx": 34, "ry": 5, "fill": "#00000040" },
+    {
+      "id": "bot",
+      "type": "group",
+      "pivot": [60, 130],
+      "children": [
+        { "id": "antenna", "type": "rect", "x": 57, "y": 8, "w": 6, "h": 18, "r": 3, "fill": "@body" },
+        { "id": "antennaTip", "type": "circle", "cx": 60, "cy": 8, "r": 6, "fill": "@light" },
+        { "id": "armLeft", "type": "rect", "x": 14, "y": 86, "w": 12, "h": 30, "r": 6, "fill": "@body" },
+        { "id": "armRight", "type": "rect", "x": 94, "y": 86, "w": 12, "h": 30, "r": 6, "fill": "@body" },
+        { "id": "body", "type": "rect", "x": 30, "y": 80, "w": 60, "h": 46, "r": 14, "fill": "@body" },
+        { "id": "chest", "type": "circle", "cx": 60, "cy": 103, "r": 8, "fill": "@light" },
+        { "id": "head", "type": "rect", "x": 20, "y": 22, "w": 80, "h": 62, "r": 20, "fill": "@body" },
+        { "id": "facePlate", "type": "rect", "x": 28, "y": 32, "w": 64, "h": 42, "r": 12, "fill": "@face" },
+        {
+          "id": "eyes",
+          "type": "group",
+          "pivot": [60, 50],
+          "children": [
+            { "id": "eyeLeft", "type": "ellipse", "cx": 46, "cy": 50, "rx": 7, "ry": 8, "fill": "@light" },
+            { "id": "eyeRight", "type": "ellipse", "cx": 74, "cy": 50, "rx": 7, "ry": 8, "fill": "@light" }
+          ]
+        },
+        { "id": "mouth", "type": "rect", "x": 48, "y": 63, "w": 24, "h": 4, "r": 2, "fill": "@light" }
+      ]
+    }
+  ],
+  "states": {
+    "idle": {
+      "tracks": [
+        { "layer": "bot", "prop": "y", "keys": [[0, 0], [1.6, -3], [3.2, 0]], "loop": true },
+        { "layer": "eyes", "prop": "scaleY", "keys": [[0, 1], [3.4, 1], [3.5, 0.1], [3.6, 1], [4.5, 1]], "loop": true, "ease": "linear" }
+      ]
+    },
+    "listening": {
+      "tracks": [
+        { "layer": "antennaTip", "prop": "scale", "keys": [[0, 1], [0.5, 1.5], [1, 1]], "loop": true },
+        { "layer": "eyes", "prop": "scale", "keys": [[0, 1.1], [1, 1.1]], "loop": true }
+      ],
+      "bind": [
+        { "layer": "bot", "prop": "rotate", "input": "level", "from": [0, 1], "to": [0, 4] },
+        { "layer": "mouth", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [1, 2.5] }
+      ]
+    },
+    "thinking": {
+      "tracks": [
+        { "layer": "eyes", "prop": "x", "keys": [[0, -5], [1, 5], [2, -5]], "loop": true },
+        { "layer": "antennaTip", "prop": "fill", "keys": [[0, "@light"], [0.4, "@accent"], [0.8, "@light"]], "loop": true },
+        { "layer": "bot", "prop": "rotate", "keys": [[0, -3], [1.5, 3], [3, -3]], "loop": true }
+      ],
+      "set": { "mouth": { "scaleX": 0.4 } }
+    },
+    "speaking": {
+      "transition": 0.1,
+      "tracks": [
+        { "layer": "bot", "prop": "y", "keys": [[0, 0], [0.2, -2], [0.4, 0]], "loop": true }
+      ],
+      "bind": [
+        { "layer": "mouth", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [1, 6] },
+        { "layer": "armLeft", "prop": "rotate", "input": "level", "from": [0, 1], "to": [0, -14] },
+        { "layer": "armRight", "prop": "rotate", "input": "level", "from": [0, 1], "to": [0, 14] }
+      ]
+    },
+    "error": {
+      "tracks": [
+        { "layer": "bot", "prop": "x", "keys": [[0, 0], [0.05, -2], [0.1, 2], [0.15, 0]], "loop": true, "ease": "linear" }
+      ],
+      "set": {
+        "eyeLeft": { "fill": "@alert" },
+        "eyeRight": { "fill": "@alert" },
+        "antennaTip": { "fill": "@alert" },
+        "mouth": { "fill": "@alert", "scaleX": 0.6 }
+      }
+    }
+  }
+}

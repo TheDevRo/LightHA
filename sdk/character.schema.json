@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/TheDevRo/LightHA/sdk/character.schema.json",
+  "title": "LightHA character",
+  "description": "A LightHA assistant character, format v1. The schema covers the shape of the file; the validator (sdk/lib/character.js) also checks cross references, palette slots, limits and zip contents.",
+  "type": "object",
+  "required": ["format", "version", "name", "canvas", "layers", "states"],
+  "properties": {
+    "format": { "const": "lightha-character" },
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "author": { "type": "string", "maxLength": 2000 },
+    "description": { "type": "string", "maxLength": 2000 },
+    "license": { "type": "string", "maxLength": 2000 },
+    "canvas": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 16, "maximum": 2048 },
+        "height": { "type": "integer", "minimum": 16, "maximum": 2048 }
+      }
+    },
+    "palette": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$" },
+      "additionalProperties": { "$ref": "#/$defs/literalColor" }
+    },
+    "assets": {
+      "type": "object",
+      "maxProperties": 32,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["src"],
+        "properties": {
+          "src": { "$ref": "#/$defs/src" },
+          "frameWidth": { "type": "integer", "minimum": 1 },
+          "frameHeight": { "type": "integer", "minimum": 1 }
+        },
+        "dependentRequired": { "frameWidth": ["frameHeight"], "frameHeight": ["frameWidth"] }
+      }
+    },
+    "layers": { "type": "array", "items": { "$ref": "#/$defs/layer" } },
+    "states": {
+      "type": "object",
+      "required": ["idle"],
+      "additionalProperties": { "$ref": "#/$defs/state" }
+    }
+  },
+  "$defs": {
+    "literalColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" },
+    "color": { "type": "string", "pattern": "^(#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?|@[A-Za-z][A-Za-z0-9_-]{0,31})$" },
+    "src": {
+      "type": "string",
+      "pattern": "^(?!/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*\\\\)(?!.*(^|/)\\.{1,2}(/|$))(?!.*//).+\\.[pP][nN][gG]$",
+      "description": "A relative path to a PNG inside the zip: no URLs, no absolute paths, no '..'."
+    },
+    "pair": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+    "gradient": {
+      "type": "object",
+      "required": ["stops"],
+      "oneOf": [{ "required": ["linear"] }, { "required": ["radial"] }],
+      "properties": {
+        "linear": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+        "radial": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "stops": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "array",
+            "prefixItems": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "$ref": "#/$defs/color" }],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      }
+    },
+    "paint": { "oneOf": [{ "$ref": "#/$defs/color" }, { "$ref": "#/$defs/gradient" }] },
+    "layer": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["group", "rect", "circle", "ellipse", "path", "polygon", "text", "image", "pixels"] },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "rotate": { "type": "number" },
+        "scale": { "oneOf": [{ "type": "number" }, { "$ref": "#/$defs/pair" }] },
+        "pivot": { "$ref": "#/$defs/pair" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "visible": { "type": "boolean" },
+        "blend": { "enum": ["normal", "add", "screen", "multiply"] },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/layer" } },
+        "w": { "type": "number", "minimum": 0 },
+        "h": { "type": "number", "minimum": 0 },
+        "r": { "type": "number", "minimum": 0 },
+        "cx": { "type": "number" },
+        "cy": { "type": "number" },
+        "rx": { "type": "number", "minimum": 0 },
+        "ry": { "type": "number", "minimum": 0 },
+        "fill": { "$ref": "#/$defs/paint" },
+        "stroke": { "$ref": "#/$defs/paint" },
+        "strokeWidth": { "type": "number", "minimum": 0 },
+        "d": { "type": "string", "maxLength": 20000 },
+        "lineCap": { "enum": ["round", "butt", "square"] },
+        "points": { "type": "array", "minItems": 3, "items": { "$ref": "#/$defs/pair" } },
+        "text": { "type": "string", "maxLength": 200 },
+        "size": { "type": "number", "exclusiveMinimum": 0 },
+        "align": { "enum": ["start", "middle", "end"] },
+        "weight": { "enum": ["normal", "bold"] },
+        "asset": { "type": "string" },
+        "frame": { "type": "integer", "minimum": 0 },
+        "pixelated": { "type": "boolean" },
+        "tint": { "$ref": "#/$defs/color" },
+        "grid": { "$ref": "#/$defs/pixelRows" },
+        "frames": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/pixelRows" } },
+        "colors": {
+          "type": "object",
+          "propertyNames": { "minLength": 1, "maxLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/color" }
+        },
+        "pixel": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "group" } } }, "then": { "required": ["children"] } },
+        { "if": { "properties": { "type": { "const": "rect" } } }, "then": { "required": ["w", "h"] } },
+        { "if": { "properties": { "type": { "const": "circle" } } }, "then": { "required": ["cx", "cy", "r"] } },
+        { "if": { "properties": { "type": { "const": "ellipse" } } }, "then": { "required": ["cx", "cy", "rx", "ry"] } },
+        { "if": { "properties": { "type": { "const": "path" } } }, "then": { "required": ["d"] } },
+        { "if": { "properties": { "type": { "const": "polygon" } } }, "then": { "required": ["points"] } },
+        { "if": { "properties": { "type": { "const": "text" } } }, "then": { "required": ["text", "size"] } },
+        { "if": { "properties": { "type": { "const": "image" } } }, "then": { "required": ["asset", "w", "h"] } },
+        {
+          "if": { "properties": { "type": { "const": "pixels" } } },
+          "then": { "required": ["colors"], "oneOf": [{ "required": ["grid"] }, { "required": ["frames"] }] }
+        }
+      ]
+    },
+    "pixelRows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+    },
+    "state": {
+      "type": "object",
+      "properties": {
+        "transition": { "type": "number", "minimum": 0, "maximum": 10 },
+        "tracks": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["layer", "prop", "keys"],
+            "properties": {
+              "layer": { "type": "string" },
+              "prop": { "enum": ["x", "y", "rotate", "scale", "scaleX", "scaleY", "opacity", "frame", "fill", "stroke", "visible", "r", "w", "h", "rx", "ry"] },
+              "keys": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "prefixItems": [{ "type": "number", "minimum": 0 }, {}],
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "loop": { "type": "boolean" },
+              "ease": { "enum": ["linear", "in", "out", "inOut", "step"] }
+            }
+          }
+        },
+        "bind": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["layer", "prop", "input", "from", "to"],
+            "properties": {
+              "layer": { "type": "string" },
+              "prop": { "enum": ["x", "y", "rotate", "scale", "scaleX", "scaleY", "opacity", "frame", "r", "w", "h", "rx", "ry"] },
+              "input": { "enum": ["level", "time"] },
+              "from": { "$ref": "#/$defs/pair" },
+              "to": { "$ref": "#/$defs/pair" },
+              "clamp": { "type": "boolean" }
+            }
+          }
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": { "type": "object" }
+        }
+      }
+    }
+  }
+}
