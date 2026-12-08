@@ -171,6 +171,8 @@ class Settings(private val prefs: SharedPreferences) {
     var themeAccent by int("theme_accent", 0)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
+    /** Camera cards set to live, and a camera's full-screen view, play HA's stream as video. Off: snapshots only, no player code runs. */
+    var liveCamera by bool("live_camera", false)
     /** Empty = no PIN. */
     var pin by string("pin", "")
     private var hidden by string("hidden_views", "")
