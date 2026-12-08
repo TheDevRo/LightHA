@@ -81,6 +81,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3") // QR code for "edit on your phone"
     implementation("org.bouncycastle:bcprov-jdk15to18:1.87") // X25519 + ChaCha20-Poly1305 for the satellite's Noise encryption; Android has neither before API 28-33
+    // Live camera video. Pinned to 1.4.1: 1.5+ needs compileSdk 35. No media3-ui: no controls are drawn.
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // real org.json; Android's is a stub in unit tests
