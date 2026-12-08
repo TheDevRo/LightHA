@@ -736,6 +736,9 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
         }
     }
 
+    // Live camera players are released under the screensaver (the dashboard stays composed beneath it).
+    LaunchedEffect(saver) { LiveVideoGate.paused = saver }
+
     // Screensaver after N idle minutes (not while editing or with a sheet open).
     LaunchedEffect(settings.screensaverMinutes) {
         while (settings.screensaverMinutes > 0) {

@@ -1,6 +1,7 @@
 package home.kiosk
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +75,11 @@ fun MoreInfoSheet(id: String, states: Map<String, Entity>, call: Call, onDismiss
                 color = TextDim, fontSize = 14.sp,
             )
             Spacer(Modifier.height(20.dp))
+
+            if (e.domain == "camera" && LocalSettings.current.liveCamera && canStream(e)) {
+                CameraVideo(e)
+                Spacer(Modifier.height(20.dp))
+            }
 
             when (kindOf(e)) {
                 Kind.LIGHT -> LightControls(e, svc)
@@ -120,6 +130,20 @@ fun MoreInfoSheet(id: String, states: Map<String, Entity>, call: Call, onDismiss
 
             Attributes(e.attributes)
         }
+    }
+}
+
+/** The camera's live video at the top of its more-info, as in HA; the snapshot shows until the first frame. Cards yield their players while it's open. */
+@Composable
+private fun CameraVideo(e: Entity) {
+    val base = LocalSettings.current.haUrl
+    DisposableEffect(Unit) {
+        LiveVideoGate.sheets++
+        onDispose { LiveVideoGate.sheets-- }
+    }
+    val snapshot = polled(e.id, 3_000) { snapshotUrl(base, e.attributes.optString("entity_picture"), System.currentTimeMillis())?.let { fetchImage(it, maxPx = 800) } }
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(Bg)) {
+        LiveVideo(e.id, { snapshot?.let { Image(it, e.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }, Modifier.fillMaxSize(), priority = true)
     }
 }
 
