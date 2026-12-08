@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -58,7 +59,7 @@ fun cameraIds(card: JSONObject): List<String> {
     return listOfNotNull(card.optString("entity").takeIf { it.startsWith("camera.") })
 }
 
-/** Snapshot refresh: "live" cards every 3 s, others every 10 s (HA's picture cards use 10 s). Live video isn't streamed. */
+/** Snapshot refresh: "live" cards every 3 s, others every 10 s (HA's picture cards use 10 s). With Live camera video on, snapshots only back up the stream. */
 fun cameraRefreshMs(card: JSONObject) =
     if (card.optString("camera_view") == "live" || card.optString("type") in setOf("custom:advanced-camera-card", "custom:frigate-card")) 3_000L else 10_000L
 
@@ -76,11 +77,13 @@ fun CameraCard(card: JSONObject, ctx: CardContext) {
     var index by remember { mutableIntStateOf(0) }
     val camId = ids.getOrNull(index) ?: return
     val base = LocalSettings.current.haUrl
+    val live = LocalSettings.current.liveCamera && wantsLive(card) && canStream(ctx.states[camId])
+    var playing by remember(camId) { mutableStateOf(false) }
     val picture by rememberUpdatedState(ctx.states[camId]?.attributes?.optString("entity_picture").orEmpty())
     val refresh = cameraRefreshMs(card)
 
-    // Refreshes only while the card is on screen; keeps the last frame while the next one loads.
-    val frame = polled(camId, refresh) { snapshotUrl(base, picture, System.currentTimeMillis())?.let { fetchImage(it, maxPx = 800) } }
+    // Refreshes only while the card is on screen (and not while video plays); keeps the last frame while the next one loads.
+    val frame = polled(camId, refresh) { if (playing) null else snapshotUrl(base, picture, System.currentTimeMillis())?.let { fetchImage(it, maxPx = 800) } }
 
     // picture-entity overlays another entity's name/state (e.g. the nursery temperature over the Nanit camera).
     val labelEntity = card.optString("entity").takeIf { it.isNotEmpty() }?.let { ctx.states[it] } ?: ctx.states[camId]
@@ -94,8 +97,11 @@ fun CameraCard(card: JSONObject, ctx: CardContext) {
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .combinedClickable(onClick = tap, onLongClick = card.optJSONObject("hold_action")?.let { ctx.runner(holdAct(card, camId), camId) }),
         ) {
-            if (frame != null) Image(frame, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Icon(Icons.Rounded.Videocam, null, tint = TextDim, modifier = Modifier.align(Alignment.Center).size(40.dp))
+            val snapshot: @Composable () -> Unit = {
+                if (frame != null) Image(frame, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Icon(Icons.Rounded.Videocam, null, tint = TextDim, modifier = Modifier.align(Alignment.Center).size(40.dp))
+            }
+            if (live) LiveVideo(camId, snapshot, Modifier.fillMaxSize(), onPlaying = { playing = it }) else snapshot()
             if (card.optBoolean("show_name", true) || card.optBoolean("show_state", true)) {
                 Row(
                     Modifier.align(Alignment.BottomStart).fillMaxWidth()
