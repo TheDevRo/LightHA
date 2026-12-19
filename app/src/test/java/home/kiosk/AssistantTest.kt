@@ -1,6 +1,7 @@
 package home.kiosk
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -62,7 +63,111 @@ class AssistantTest {
         assertEquals(16, flat.size)
     }
 
-    private val styles = listOf(ASSISTANT_ROBOT, ASSISTANT_DRONE, ASSISTANT_ORB)
+    private val styles = listOf(ASSISTANT_ROBOT, ASSISTANT_DRONE, ASSISTANT_ORB, ASSISTANT_SPIRIT)
+
+    @Test fun spiritKeysDefaultsAndFallbacks() {
+        assertEquals(listOf("assistant_spirit_head", "assistant_spirit_body", "assistant_spirit_spikes"), assistantOptions(ASSISTANT_SPIRIT).map { assistantKey(ASSISTANT_SPIRIT, it.id) })
+        assertEquals(AssistantLook(), lookFor(ASSISTANT_SPIRIT) { _, d -> d })
+        val stored = mapOf("assistant_spirit_head" to 2, "assistant_spirit_body" to 4, "assistant_spirit_spikes" to 1)
+        val l = lookFor(ASSISTANT_SPIRIT) { k, d -> stored[k] ?: d }
+        assertEquals(Triple(2, 4, 1), Triple(l.head, l.body, l.spikes))
+        // Junk stored values: the tint and head fall back (Feelings colours, Visitor).
+        val bad = lookFor(ASSISTANT_SPIRIT) { _, _ -> 99 }
+        assertEquals(Feeling.CALM.p, spiritTint(Feeling.CALM.p, bad))
+        assertEquals(0, assistantPick(bad.head, 3))
+        assertEquals(Feeling.CALM.p, spiritTint(Feeling.CALM.p, AssistantLook(body = 0)))
+        assertEquals(ASSISTANT_SWATCHES[3].light, spiritTint(Feeling.CALM.p, AssistantLook(body = 3)).c1)
+    }
+
+    private fun mood(vararg steps: Triple<AssistantMode, AssistantMode, Float>) = SpiritMood().also { m -> steps.forEach { m.onMode(it.first, it.second, it.third) } }
+    private val I = AssistantMode.IDLE
+    private val L = AssistantMode.LISTENING
+    private val T = AssistantMode.THINKING
+    private val S = AssistantMode.SPEAKING
+    private val E = AssistantMode.ERROR
+
+    @Test fun moodFollowsTheMode() {
+        assertEquals(Feeling.CALM, SpiritMood().feeling(0f))
+        assertEquals(Feeling.CURIOUS, mood(Triple(I, L, 1f)).feeling(1f))
+        assertEquals(Feeling.NEUTRAL, mood(Triple(L, T, 1f)).feeling(1f))
+        assertEquals(Feeling.WARM, mood(Triple(T, S, 1f)).feeling(1f))
+    }
+
+    @Test fun errorStartlesThenDeflates() {
+        val m = mood(Triple(T, E, 5f))
+        assertEquals(Feeling.STARTLED, m.feeling(5.3f))
+        assertEquals(Feeling.DEFLATED, m.feeling(5.7f))
+        assertEquals(Feeling.DEFLATED, m.feeling(60f)) // stays deflated while the error lasts
+    }
+
+    @Test fun finishingADelightedBeatThenRests() {
+        for (from in listOf(L, T, S)) {
+            val m = mood(Triple(from, I, 10f))
+            assertEquals(Feeling.DELIGHTED, m.feeling(11f))
+            assertTrue(m.busy(11.4f))
+            assertEquals(Feeling.CALM, m.feeling(11.6f))
+        }
+    }
+
+    @Test fun recoveringFromAnErrorHoldsDeflatedForThreeSeconds() {
+        val m = mood(Triple(E, I, 10f))
+        assertEquals(Feeling.DEFLATED, m.feeling(12.9f))
+        assertEquals(Feeling.CALM, m.feeling(13.1f))
+    }
+
+    @Test fun moodIsBusyOnlyWhileEasingOrHolding() {
+        val m = SpiritMood()
+        assertFalse(m.busy(0f))
+        m.onMode(S, I, 10f)
+        assertTrue(m.busy(10.2f))
+        assertTrue(m.busy(11f)) // holding
+        assertTrue(m.busy(11.6f)) // easing back to calm
+        assertFalse(m.busy(12.3f))
+        m.onMode(I, L, 20f)
+        assertTrue(m.busy(20.3f))
+        assertFalse(m.busy(21f))
+    }
+
+    @Test fun moodEasesBetweenFeelings() {
+        val m = mood(Triple(I, T, 0f))
+        assertEquals(Feeling.CALM.p, m.params(0f))
+        assertEquals(Feeling.NEUTRAL.p, m.params(0.6f))
+        val mid = m.params(0.3f)
+        assertTrue(mid.lid < Feeling.CALM.p.lid && mid.lid > Feeling.NEUTRAL.p.lid)
+    }
+
+    @Test fun blendEndpointsAndClamping() {
+        val a = Feeling.CALM.p; val b = Feeling.ANGRY.p
+        assertEquals(a, blendFeel(a, b, 0f))
+        assertEquals(b, blendFeel(a, b, 1f))
+        assertEquals(a, blendFeel(a, b, -3f))
+        assertEquals(b, blendFeel(a, b, 7f))
+        val h = blendFeel(a, b, 0.5f)
+        assertEquals((a.lid + b.lid) / 2, h.lid, 1e-6f)
+        assertEquals(0xFF, (h.c1 ushr 24) and 255)
+    }
+
+    @Test fun gesturesStartAndEndAtRest() {
+        val len = mapOf(SPIRIT_NOD to 0.55f, SPIRIT_SHAKE to 0.8f, SPIRIT_TILT to 1.1f, SPIRIT_GLANCE to 0.8f)
+        for ((k, d) in len) {
+            assertTrue(spiritGesture(k, 0f).all { it == 0f })
+            assertTrue(spiritGesture(k, d).all { Math.abs(it) < 1e-3f })
+            assertTrue(spiritGesture(k, d + 1f).all { it == 0f })
+            assertTrue(spiritGesture(k, -1f).all { it == 0f })
+        }
+        assertEquals(4.5f, spiritGesture(SPIRIT_NOD, 0.275f)[1], 1e-3f)
+        assertEquals(-1.1f, spiritGesture(SPIRIT_GLANCE, 0.4f, -1f)[3], 1e-3f)
+    }
+
+    @Test fun nodsOnLoudSyllablesWithACooldown() {
+        val m = SpiritMood()
+        m.onMode(T, S, 0f)
+        m.onLevel(S, 0.9f, 1f)
+        assertTrue(m.offsets(1.2f)[1] > 0f)
+        m.onLevel(S, 0.5f, 1.1f)
+        m.onLevel(S, 0.9f, 1.3f) // rising again, but inside the cooldown
+        assertEquals(m.offsets(1.3f)[1], spiritGesture(SPIRIT_NOD, 0.3f)[1], 1e-6f)
+    }
 
     @Test fun defaultLookIsTodaysColours() {
         val robot = bodyColors(AssistantLook(), ASSISTANT_ROBOT)

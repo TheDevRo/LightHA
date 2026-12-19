@@ -611,7 +611,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Show an assistant character", settings.assistantCharacter) { settings.assistantCharacter = it }
                 Text("A small animated helper pops up in a corner with the conversation, instead of the bubble at the bottom.", color = TextDim, fontSize = 13.sp)
                 if (settings.assistantCharacter) {
-                    Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb"), settings.assistantStyle) { settings.assistantStyle = it }
+                    Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb", ASSISTANT_SPIRIT to "Spirit"), settings.assistantStyle) { settings.assistantStyle = it }
                     AssistantCustomize(settings)
                     Choices(listOf(0 to "Corner", 1 to "In the bottom bubble"), settings.assistantPlacement) { settings.assistantPlacement = it }
                     Text("Corner: it pops up beside the dashboard with its own speech bubble. In the bottom bubble: it takes the place of the colour bar under the reply.", color = TextDim, fontSize = 13.sp)
@@ -867,7 +867,7 @@ private fun AssistantCustomize(settings: Settings) {
             val sel = if (o.theme) (if (cur in 1 until ASSISTANT_SWATCHES.size) cur else -1) else assistantBodyIndex(look, style)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (o.theme) Text(
-                    "Theme", color = if (sel == -1) CardBg else Color.White, fontSize = 14.sp,
+                    o.themeLabel, color = if (sel == -1) CardBg else Color.White, fontSize = 14.sp,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel == -1) Amber else Chip).clickable { settings.setLook(key, -1) }
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                 )

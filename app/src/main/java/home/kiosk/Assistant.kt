@@ -38,15 +38,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -157,10 +161,17 @@ data class AssistantLook(
     val rings: Int = 0,
     /** Orb: 0 soft, 1 normal, 2 strong. */
     val glow: Int = 1,
+    /** Spirit: 0 visitor, 1 lantern, 2 sentinel. For the Spirit [body] -1 = colours follow the feeling, else a fixed tint. */
+    val head: Int = 0,
+    /** Spirit: 0 auto (follow the feeling), 1 none. */
+    val spikes: Int = 0,
 )
 
-/** One setting in Settings' Customize section; no [choices] means a colour picker, with a Theme chip when [theme]. */
-class LookOpt(val id: String, val label: String, val def: Int, val choices: List<Pair<Int, String>> = emptyList(), val theme: Boolean = false)
+/** One setting in Settings' Customize section; no [choices] means a colour picker, with a [themeLabel] chip (-1) when [theme]. */
+class LookOpt(
+    val id: String, val label: String, val def: Int, val choices: List<Pair<Int, String>> = emptyList(),
+    val theme: Boolean = false, val themeLabel: String = "Theme",
+)
 
 private val EyeChoices = listOf(0 to "Round", 1 to "Visor", 2 to "Pixel")
 private val RobotOptions = listOf(
@@ -182,11 +193,17 @@ private val OrbOptions = listOf(
     LookOpt("glow", "Glow", 1, listOf(0 to "Soft", 1 to "Normal", 2 to "Strong")),
 )
 
-fun assistantOptions(style: Int) = when (style) { ASSISTANT_DRONE -> DroneOptions; ASSISTANT_ORB -> OrbOptions; else -> RobotOptions }
+private val SpiritOptions = listOf(
+    LookOpt("head", "Head", 0, listOf(0 to "Visitor", 1 to "Lantern", 2 to "Sentinel")),
+    LookOpt("body", "Color", -1, theme = true, themeLabel = "Feelings"),
+    LookOpt("spikes", "Spikes", 0, listOf(0 to "Auto", 1 to "None")),
+)
+
+fun assistantOptions(style: Int) = when (style) { ASSISTANT_DRONE -> DroneOptions; ASSISTANT_ORB -> OrbOptions; ASSISTANT_SPIRIT -> SpiritOptions; else -> RobotOptions }
 
 /** The preference key of [id] for [style]; every character keeps its own, so switching style keeps each one's look. */
 fun assistantKey(style: Int, id: String) =
-    "assistant_${when (style) { ASSISTANT_DRONE -> "drone"; ASSISTANT_ORB -> "orb"; else -> "robot" }}_${if (style == ASSISTANT_ORB && id == "accent") "core" else id}"
+    "assistant_${when (style) { ASSISTANT_DRONE -> "drone"; ASSISTANT_ORB -> "orb"; ASSISTANT_SPIRIT -> "spirit"; else -> "robot" }}_${if (style == ASSISTANT_ORB && id == "accent") "core" else id}"
 
 /** [style]'s look from stored values; [get] reads a pref key with its default (the Orb's core is stored as `accent`). */
 fun lookFor(style: Int, get: (String, Int) -> Int): AssistantLook {
@@ -195,7 +212,8 @@ fun lookFor(style: Int, get: (String, Int) -> Int): AssistantLook {
         val v = get(assistantKey(style, o.id), o.def)
         l = when (o.id) {
             "body" -> l.copy(body = v); "accent" -> l.copy(accent = v); "antenna" -> l.copy(antenna = v); "eyes" -> l.copy(eyes = v)
-            "screen" -> l.copy(screen = v); "rotors" -> l.copy(rotors = v); "rings" -> l.copy(rings = v); else -> l.copy(glow = v)
+            "screen" -> l.copy(screen = v); "rotors" -> l.copy(rotors = v); "rings" -> l.copy(rings = v)
+            "head" -> l.copy(head = v); "spikes" -> l.copy(spikes = v); else -> l.copy(glow = v)
         }
     }
     return l
@@ -453,25 +471,236 @@ private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float,
     } }
 }
 
+/** How the Spirit feels, in numbers (ARGB colours light to dark, then lid, slant, open, happy, asym, spike, energy and low as the eyes, spikes and motion use them). */
+data class FeelParams(
+    val c0: Int, val c1: Int, val c2: Int, val lid: Float, val slant: Float, val open: Float, val happy: Float,
+    val asym: Float, val spike: Float, val energy: Float, val low: Float,
+)
+
+enum class Feeling(val p: FeelParams) {
+    NEUTRAL(FeelParams(0xFFB9C6FF.toInt(), 0xFF6B7CF0.toInt(), 0xFF2C327C.toInt(), .05f, 0f, 1f, 0f, 0f, .15f, .4f, 0f)),
+    CALM(FeelParams(0xFFA8E2FF.toInt(), 0xFF3B8CFF.toInt(), 0xFF1B3A6B.toInt(), .28f, 0f, .95f, 0f, 0f, .08f, .25f, 0f)),
+    WARM(FeelParams(0xFFFFE0A8.toInt(), 0xFFFF8A5B.toInt(), 0xFFA8324A.toInt(), .12f, -.05f, 1f, .55f, 0f, .2f, .6f, 0f)),
+    CURIOUS(FeelParams(0xFFC8FFD8.toInt(), 0xFF3BD6A0.toInt(), 0xFF1B6B5A.toInt(), 0f, -.1f, 1.15f, 0f, .35f, .3f, .7f, 0f)),
+    UNSURE(FeelParams(0xFFE2D6FF.toInt(), 0xFF8A7BD6.toInt(), 0xFF3A2F6B.toInt(), .15f, -.3f, .95f, 0f, -.35f, .1f, .35f, 1f)),
+    DELIGHTED(FeelParams(0xFFFFF4A8.toInt(), 0xFFFF9F3B.toInt(), 0xFFD63B6B.toInt(), 0f, 0f, 1.05f, 1f, 0f, .55f, 1f, 0f)),
+    STARTLED(FeelParams(0xFFFFFFFF.toInt(), 0xFF7FE0FF.toInt(), 0xFF2F6FE0.toInt(), 0f, -.15f, 1.4f, 0f, 0f, .95f, 1f, -1f)),
+    ANGRY(FeelParams(0xFFFFD23A.toInt(), 0xFFE0302A.toInt(), 0xFF6B1010.toInt(), .22f, .5f, 1f, 0f, 0f, 1f, .8f, 0f)),
+    DEFLATED(FeelParams(0xFFB8C6D4.toInt(), 0xFF5A6A8A.toInt(), 0xFF2A3040.toInt(), .38f, -.45f, .9f, 0f, 0f, 0f, .1f, 5f)),
+    DOCILE(FeelParams(0xFFFFE0F4.toInt(), 0xFFE08AD6.toInt(), 0xFF7A3A8A.toInt(), .45f, -.1f, .95f, .3f, 0f, .05f, .2f, 1f)),
+    DISDAINFUL(FeelParams(0xFFD6C0FF.toInt(), 0xFF6B3FA0.toInt(), 0xFF2A1650.toInt(), .55f, .1f, 1f, 0f, .15f, .2f, .2f, 0f)),
+}
+
+private fun mixArgb(a: Int, b: Int, k: Float): Int {
+    var out = 0
+    for (s in intArrayOf(24, 16, 8, 0)) { val x = (a ushr s) and 255; val y = (b ushr s) and 255; out = out or ((x + (y - x) * k).toInt().coerceIn(0, 255) shl s) }
+    return out
+}
+
+/** [a] to [b] by [k] (clamped to 0..1), colours per channel. */
+fun blendFeel(a: FeelParams, b: FeelParams, k: Float): FeelParams {
+    val q = k.coerceIn(0f, 1f)
+    fun m(x: Float, y: Float) = x * (1 - q) + y * q // exact at both ends
+    return FeelParams(
+        mixArgb(a.c0, b.c0, q), mixArgb(a.c1, b.c1, q), mixArgb(a.c2, b.c2, q), m(a.lid, b.lid), m(a.slant, b.slant), m(a.open, b.open),
+        m(a.happy, b.happy), m(a.asym, b.asym), m(a.spike, b.spike), m(a.energy, b.energy), m(a.low, b.low),
+    )
+}
+
+/** The Spirit's own colours: the feeling's, or a picked swatch's (lighter highlight) while the feeling still drives the face. */
+fun spiritTint(p: FeelParams, look: AssistantLook): FeelParams {
+    if (look.body !in 1 until ASSISTANT_SWATCHES.size) return p
+    val s = ASSISTANT_SWATCHES[look.body]
+    return p.copy(c0 = mixArgb(s.light, -1, .5f), c1 = s.light, c2 = s.dark)
+}
+
+const val SPIRIT_NOD = 0
+const val SPIRIT_SHAKE = 1
+const val SPIRIT_TILT = 2
+const val SPIRIT_GLANCE = 3
+private const val SPIRIT_EASE = 0.6f
+
+/** Head offsets [dx, dy, rotation in degrees, gazeX] [p] seconds into a gesture; all zero before it starts and once it has ended. [side] is the glance's direction. */
+fun spiritGesture(kind: Int, p: Float, side: Float = 1f): FloatArray {
+    val out = FloatArray(4)
+    fun bump(d: Float) = sin((p / d).coerceIn(0f, 1f) * 3.1415927f)
+    when (kind) {
+        SPIRIT_NOD -> if (p in 0f..0.55f) out[1] = bump(0.55f) * 4.5f
+        SPIRIT_SHAKE -> if (p in 0f..0.8f) out[0] = sin(p * 22f) * 3.2f * (1f - p / 0.8f)
+        SPIRIT_TILT -> if (p in 0f..1.1f) out[2] = bump(1.1f) * 11f
+        SPIRIT_GLANCE -> if (p in 0f..0.8f) out[3] = bump(0.8f) * side * 1.1f
+    }
+    return out
+}
+
+/** The Spirit's feeling over time: eases (~0.6 s) to the feeling of the current mode, with timed follow-ups, and picks the head gestures. */
+class SpiritMood {
+    private var from = Feeling.CALM.p
+    private var target = Feeling.CALM
+    private var start = -10f
+    private var then: Feeling? = null
+    private var thenAt = 0f
+    private var gKind = -1
+    private var gStart = 0f
+    private var gSide = -1f
+    private var lastNod = -10f
+    private var lastLv = 0f
+
+    private fun ease(t: Float): FeelParams { val k = ((t - start) / SPIRIT_EASE).coerceIn(0f, 1f); return blendFeel(from, target.p, 1f - (1f - k) * (1f - k)) }
+
+    private fun go(f: Feeling, at: Float, next: Feeling? = null, nextAt: Float = 0f) {
+        from = ease(at); target = f; start = at; then = next; thenAt = nextAt
+    }
+
+    private fun step(t: Float) { val n = then; if (n != null && t >= thenAt) go(n, thenAt) }
+
+    fun gesture(kind: Int, t: Float) { gKind = kind; gStart = t; if (kind == SPIRIT_GLANCE) gSide = -gSide }
+
+    fun onMode(prev: AssistantMode, next: AssistantMode, t: Float) {
+        if (prev == next) return
+        step(t)
+        when (next) {
+            AssistantMode.LISTENING -> { go(Feeling.CURIOUS, t); gesture(SPIRIT_GLANCE, t) }
+            AssistantMode.THINKING -> go(Feeling.NEUTRAL, t)
+            AssistantMode.SPEAKING -> { go(Feeling.WARM, t); gesture(SPIRIT_NOD, t); lastNod = t }
+            AssistantMode.ERROR -> { go(Feeling.STARTLED, t, Feeling.DEFLATED, t + 0.6f); gesture(SPIRIT_SHAKE, t) }
+            AssistantMode.IDLE ->
+                if (prev == AssistantMode.ERROR) go(Feeling.DEFLATED, t, Feeling.CALM, t + 3f)
+                else { go(Feeling.DELIGHTED, t, Feeling.CALM, t + 1.5f); gesture(SPIRIT_TILT, t) }
+        }
+    }
+
+    /** A loud syllable while speaking nods, at most every 0.6 s. */
+    fun onLevel(m: AssistantMode, lv: Float, t: Float) {
+        if (m == AssistantMode.SPEAKING && lv > 0.85f && lastLv <= 0.85f && t - lastNod >= 0.6f) { gesture(SPIRIT_NOD, t); lastNod = t }
+        lastLv = lv
+    }
+
+    fun feeling(t: Float): Feeling { step(t); return target }
+    fun params(t: Float): FeelParams { step(t); return ease(t) }
+
+    /** True while easing or holding a timed feeling, so the frame clock stays at full rate even in IDLE. */
+    fun busy(t: Float): Boolean { step(t); return then != null || t - start < SPIRIT_EASE }
+
+    fun offsets(t: Float) = if (gKind < 0) FloatArray(4) else spiritGesture(gKind, t - gStart, gSide)
+}
+
+private fun spiritHead(kind: Int, cx: Float, cy: Float) = Path().apply {
+    when (kind) {
+        1 -> addOval(Rect(cx - 31f, cy - 25f, cx + 31f, cy + 29f))
+        2 -> addRoundRect(RoundRect(cx - 29f, cy - 24f, cx + 29f, cy + 26f, CornerRadius(13f)))
+        else -> addRoundRect(RoundRect(cx - 25f, cy - 33f, cx + 25f, cy + 31f, CornerRadius(25f)))
+    }
+}
+
+private fun spiritBody(kind: Int) = Path().apply {
+    val w = when (kind) { 1 -> 30f; 2 -> 46f; else -> 40f }
+    val top = 76f; val cx = 60f
+    moveTo(cx - 12f, top)
+    if (kind == 2) { lineTo(cx - w + 6f, top + 6f); quadraticTo(cx - w, top + 8f, cx - w, top + 18f) } else cubicTo(cx - 20f, top + 2f, cx - w, top + 8f, cx - w, top + 30f)
+    lineTo(cx - w, 140f); lineTo(cx + w, 140f)
+    if (kind == 2) { lineTo(cx + w, top + 18f); quadraticTo(cx + w, top + 8f, cx + w - 6f, top + 6f) } else { lineTo(cx + w, top + 30f); cubicTo(cx + w, top + 8f, cx + 20f, top + 2f, cx + 12f, top) }
+    close()
+}
+
+private fun DrawScope.spiritEye(ex: Float, ey: Float, rx: Float, ry: Float, side: Float, f: FeelParams, open: Float, lid: Float, blink: Float, alpha: Float) {
+    val r = ry * blink * open; val x = rx * (if (open > 1.2f) 1.1f else 1f)
+    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = .38f * alpha), Color.White.copy(alpha = 0f)), Offset(ex, ey), x * 2.6f), x * 2.6f, Offset(ex, ey))
+    fun lidY(px: Float) = ey - r + 2 * r * lid + f.slant * r * 1.3f * ((px - ex) / x) * side
+    val lidPath = Path().apply {
+        moveTo(ex - x - 3, lidY(ex - x - 3)); lineTo(ex + x + 3, lidY(ex + x + 3)); lineTo(ex + x + 3, ey + r + 3); lineTo(ex - x - 3, ey + r + 3); close()
+    }
+    val eyeTop = Offset(ex - x, ey - max(r, .6f)); val eyeSize = Size(2 * x, 2 * max(r, .6f))
+    clipPath(lidPath) {
+        if (f.happy > .05f) {
+            val carve = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(ex - x - 4, ey - r - 4, ex + x + 4, ey + r + 4))
+                val cy = ey + r * (1.25f - .75f * f.happy); val ry2 = r * 1.05f * f.happy
+                addOval(Rect(ex - x * 1.15f, cy - ry2, ex + x * 1.15f, cy + ry2))
+            }
+            clipPath(carve) { drawOval(Color.White.copy(alpha = alpha), eyeTop, eyeSize) }
+        } else drawOval(Color.White.copy(alpha = alpha), eyeTop, eyeSize)
+    }
+}
+
+/** Spirit: a straight port of the mockup's draw() (head, body, spikes, eyes). Self-contained so the look can be replaced wholesale. [g] is [spiritGesture]'s output. */
+private fun DrawScope.spirit(t: Float, m: AssistantMode, lv: Float, blink: Float, look: AssistantLook, f: FeelParams, g: FloatArray) {
+    val head = assistantPick(look.head, 3)
+    val c0 = Color(f.c0); val c1 = Color(f.c1); val c2 = Color(f.c2)
+    val level = if (m == AssistantMode.SPEAKING || m == AssistantMode.LISTENING) lv else 0f
+    var bob = sin(t * 1.6f) * 1.2f * (.5f + f.energy); var tilt = 0f; var lean = 0f; var gx = sin(t * .37f) * .25f; var gy = 0f
+    when (m) {
+        AssistantMode.LISTENING -> { lean = 2.5f; tilt = 5f; gx *= .3f }
+        AssistantMode.THINKING -> { tilt = sin(t * 1.4f) * 6f; gx = .6f; gy = .7f }
+        AssistantMode.SPEAKING -> bob = -level * 3.2f
+        AssistantMode.ERROR -> tilt = sin(t * 28f) * 2.2f * max(0f, 1f - t % 3f)
+        else -> {}
+    }
+    if (f.energy > .9f) bob -= abs(sin(t * 6f)) * 2.2f
+    gx += g[3]
+    val cx = 60f + gx * 3 + g[0]; val cy = 50f + bob + f.low + g[1] - lean
+    scale(1f, 1f + sin(t * 1.6f) * .012f + level * .02f, Offset(60f, 140f)) {
+        val body = spiritBody(head)
+        drawPath(body, Brush.verticalGradient(0f to c1, .5f to c2.copy(alpha = .95f), 1f to c2.copy(alpha = 0f), startY = 76f, endY = 140f))
+        drawPath(body, Brush.radialGradient(listOf(c0.copy(alpha = .35f), c0.copy(alpha = 0f)), Offset(80f, 96f), 30f))
+    }
+    rotate(tilt + g[2] + gx * 3, Offset(cx, cy + 28f)) {
+        val glowR = 40f + f.energy * 8 + level * 6
+        drawCircle(Brush.radialGradient(listOf(c1.copy(alpha = .28f + .25f * f.energy), c1.copy(alpha = 0f)), Offset(cx, cy), glowR), glowR, Offset(cx, cy))
+        val sp = if (look.spikes == 1) 0f else f.spike * floatArrayOf(.35f, .25f, 1f)[head]
+        val top = when (head) { 0 -> cy - 33f; 1 -> cy - 25f; else -> cy - 24f }
+        val hw = when (head) { 0 -> 25f; 1 -> 31f; else -> 29f }
+        if (sp > .02f) {
+            val n = if (head == 2) 7 else 5
+            for (i in 0 until n) {
+                val u = (i + .5f) / n; val x = cx - hw * .8f + u * hw * 1.6f
+                val h = (6 + 14 * sp) * (1 - abs(u - .5f) * .7f) * (1 + sin(t * 14f + i) * .08f * f.energy)
+                val tri = Path().apply { moveTo(x - 4.5f, top + 5); lineTo(x + (u - .5f) * 4, top - h); lineTo(x + 4.5f, top + 5); close() }
+                drawPath(tri, Brush.verticalGradient(0f to c0.copy(alpha = .95f), 1f to c1, startY = top - h, endY = top + 4))
+            }
+        }
+        drawPath(spiritHead(head, cx, cy), Brush.radialGradient(0f to c0, .5f to c1, 1f to c2, center = Offset(cx - 10, cy - 14), radius = 52f))
+        drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = 0f)), Offset(cx - 11, cy - 17), 9f), 9f, Offset(cx - 11, cy - 17))
+        val tall = head == 0
+        val erx = if (tall) 4.2f else 5.2f; val ery = if (tall) 7.5f else 5.6f; val sep = if (tall) 10f else 12f
+        val ey = cy - 2 - gy * 3; val ex0 = cx + gx * 4
+        val la = if (m == AssistantMode.LISTENING) 1f else .95f
+        val l = max(f.asym, 0f); val r = max(-f.asym, 0f)
+        spiritEye(ex0 - sep, ey, erx, ery, 1f, f, f.open * (1 + l * .35f), f.lid - l * .4f, blink, la)
+        spiritEye(ex0 + sep, ey, erx, ery, -1f, f, f.open * (1 + r * .35f), f.lid - r * .4f, blink, la)
+    }
+    if (m == AssistantMode.THINKING) for (i in 0 until 3) {
+        val a = t * 2.4f + i * 2.1f
+        drawCircle(c0.copy(alpha = (.5f + .5f * sin(a)).coerceIn(0f, 1f)), 2.4f, Offset(60f + cos(a) * 40f, 46f + sin(a) * 14f))
+    }
+}
+
 /**
  * One animated character in a 120x140 box scaled to [heightDp]. A single frame clock drives it and only runs while it's
- * composed; with nothing going on ([AssistantMode.IDLE]) it ticks at about 10 fps to spare old tablets' batteries.
+ * composed; with nothing going on ([AssistantMode.IDLE]) it ticks at about 10 fps to spare old tablets' batteries,
+ * except while the Spirit is still easing or holding a feeling.
  */
 @Composable
 fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: Int, modifier: Modifier = Modifier, look: AssistantLook = AssistantLook()) {
     val modeNow by rememberUpdatedState(mode)
     val micNow by rememberUpdatedState(mic)
+    val styleNow by rememberUpdatedState(style)
+    val mood = remember { SpiritMood() }
     val brushes = remember(look, style) { LookBrushes(look, style) }
     var clock by remember { mutableFloatStateOf(0f) }
     var level by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var start = 0L
+        var prev = AssistantMode.IDLE
         while (true) {
-            if (modeNow == AssistantMode.IDLE) delay(90)
+            if (modeNow == AssistantMode.IDLE && !(styleNow == ASSISTANT_SPIRIT && mood.busy(clock))) delay(90)
             withFrameNanos { now ->
                 if (start == 0L) start = now
                 clock = (now - start) / 1e9f
                 level += (assistantLevel(modeNow, micNow, clock) - level) * 0.35f
+                if (styleNow == ASSISTANT_SPIRIT) { mood.onMode(prev, modeNow, clock); mood.onLevel(modeNow, level, clock) }
+                prev = modeNow
             }
         }
     }
@@ -483,6 +712,7 @@ fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: In
             when (style) {
                 ASSISTANT_DRONE -> drone(t, mode, lv, blink, accent, look, brushes)
                 ASSISTANT_ORB -> orb(t, mode, lv, blink, accent, look)
+                ASSISTANT_SPIRIT -> spirit(t, mode, lv, blink, look, spiritTint(mood.params(t), look), mood.offsets(t))
                 else -> robot(t, mode, lv, blink, accent, look, brushes)
             }
         }
