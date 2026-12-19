@@ -471,24 +471,24 @@ private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float,
     } }
 }
 
-/** How the Spirit feels, in numbers (ARGB colours light to dark, then lid, slant, open, happy, asym, spike, energy and low as the eyes, spikes and motion use them). */
+/** How the Spirit feels, in numbers: five ARGB colours (light, mid, dark, two drifting hues), then lid, slant, open, happy, asym, spike, energy and low as the eyes, spikes and motion use them. */
 data class FeelParams(
-    val c0: Int, val c1: Int, val c2: Int, val lid: Float, val slant: Float, val open: Float, val happy: Float,
+    val c0: Int, val c1: Int, val c2: Int, val c3: Int, val c4: Int, val lid: Float, val slant: Float, val open: Float, val happy: Float,
     val asym: Float, val spike: Float, val energy: Float, val low: Float,
 )
 
 enum class Feeling(val p: FeelParams) {
-    NEUTRAL(FeelParams(0xFFB9C6FF.toInt(), 0xFF6B7CF0.toInt(), 0xFF2C327C.toInt(), .05f, 0f, 1f, 0f, 0f, .15f, .4f, 0f)),
-    CALM(FeelParams(0xFFA8E2FF.toInt(), 0xFF3B8CFF.toInt(), 0xFF1B3A6B.toInt(), .28f, 0f, .95f, 0f, 0f, .08f, .25f, 0f)),
-    WARM(FeelParams(0xFFFFE0A8.toInt(), 0xFFFF8A5B.toInt(), 0xFFA8324A.toInt(), .12f, -.05f, 1f, .55f, 0f, .2f, .6f, 0f)),
-    CURIOUS(FeelParams(0xFFC8FFD8.toInt(), 0xFF3BD6A0.toInt(), 0xFF1B6B5A.toInt(), 0f, -.1f, 1.15f, 0f, .35f, .3f, .7f, 0f)),
-    UNSURE(FeelParams(0xFFE2D6FF.toInt(), 0xFF8A7BD6.toInt(), 0xFF3A2F6B.toInt(), .15f, -.3f, .95f, 0f, -.35f, .1f, .35f, 1f)),
-    DELIGHTED(FeelParams(0xFFFFF4A8.toInt(), 0xFFFF9F3B.toInt(), 0xFFD63B6B.toInt(), 0f, 0f, 1.05f, 1f, 0f, .55f, 1f, 0f)),
-    STARTLED(FeelParams(0xFFFFFFFF.toInt(), 0xFF7FE0FF.toInt(), 0xFF2F6FE0.toInt(), 0f, -.15f, 1.4f, 0f, 0f, .95f, 1f, -1f)),
-    ANGRY(FeelParams(0xFFFFD23A.toInt(), 0xFFE0302A.toInt(), 0xFF6B1010.toInt(), .22f, .5f, 1f, 0f, 0f, 1f, .8f, 0f)),
-    DEFLATED(FeelParams(0xFFB8C6D4.toInt(), 0xFF5A6A8A.toInt(), 0xFF2A3040.toInt(), .38f, -.45f, .9f, 0f, 0f, 0f, .1f, 5f)),
-    DOCILE(FeelParams(0xFFFFE0F4.toInt(), 0xFFE08AD6.toInt(), 0xFF7A3A8A.toInt(), .45f, -.1f, .95f, .3f, 0f, .05f, .2f, 1f)),
-    DISDAINFUL(FeelParams(0xFFD6C0FF.toInt(), 0xFF6B3FA0.toInt(), 0xFF2A1650.toInt(), .55f, .1f, 1f, 0f, .15f, .2f, .2f, 0f)),
+    NEUTRAL(FeelParams(0xFFB9C6FF.toInt(), 0xFF6B7CF0.toInt(), 0xFF2C327C.toInt(), 0xFFFF7AD9.toInt(), 0xFF5EE6FF.toInt(), .05f, 0f, 1f, 0f, 0f, .15f, .4f, 0f)),
+    CALM(FeelParams(0xFFA8E2FF.toInt(), 0xFF3B8CFF.toInt(), 0xFF1B3A6B.toInt(), 0xFF7AFFD4.toInt(), 0xFFB07AFF.toInt(), .28f, 0f, .95f, 0f, 0f, .08f, .25f, 0f)),
+    WARM(FeelParams(0xFFFFE0A8.toInt(), 0xFFFF8A5B.toInt(), 0xFFA8324A.toInt(), 0xFFFFD23A.toInt(), 0xFFFF4FA3.toInt(), .12f, -.05f, 1f, .55f, 0f, .2f, .6f, 0f)),
+    CURIOUS(FeelParams(0xFFC8FFD8.toInt(), 0xFF3BD6A0.toInt(), 0xFF1B6B5A.toInt(), 0xFFE6FF5E.toInt(), 0xFF4FB8FF.toInt(), 0f, -.1f, 1.15f, 0f, .35f, .3f, .7f, 0f)),
+    UNSURE(FeelParams(0xFFE2D6FF.toInt(), 0xFF8A7BD6.toInt(), 0xFF3A2F6B.toInt(), 0xFF7AD0FF.toInt(), 0xFFFF9AD5.toInt(), .15f, -.3f, .95f, 0f, -.35f, .1f, .35f, 1f)),
+    DELIGHTED(FeelParams(0xFFFFF4A8.toInt(), 0xFFFF9F3B.toInt(), 0xFFD63B6B.toInt(), 0xFFC6FF4F.toInt(), 0xFFFF4FD8.toInt(), 0f, 0f, 1.05f, 1f, 0f, .55f, 1f, 0f)),
+    STARTLED(FeelParams(0xFFFFFFFF.toInt(), 0xFF7FE0FF.toInt(), 0xFF2F6FE0.toInt(), 0xFFD0FF7A.toInt(), 0xFFB07AFF.toInt(), 0f, -.15f, 1.4f, 0f, 0f, .95f, 1f, -1f)),
+    ANGRY(FeelParams(0xFFFFD23A.toInt(), 0xFFE0302A.toInt(), 0xFF6B1010.toInt(), 0xFFFF7A1A.toInt(), 0xFFFF2F6B.toInt(), .22f, .5f, 1f, 0f, 0f, 1f, .8f, 0f)),
+    DEFLATED(FeelParams(0xFFB8C6D4.toInt(), 0xFF5A6A8A.toInt(), 0xFF2A3040.toInt(), 0xFF8A9AB8.toInt(), 0xFF6A5A8A.toInt(), .38f, -.45f, .9f, 0f, 0f, 0f, .1f, 5f)),
+    DOCILE(FeelParams(0xFFFFE0F4.toInt(), 0xFFE08AD6.toInt(), 0xFF7A3A8A.toInt(), 0xFFFFC27A.toInt(), 0xFF9AD0FF.toInt(), .45f, -.1f, .95f, .3f, 0f, .05f, .2f, 1f)),
+    DISDAINFUL(FeelParams(0xFFD6C0FF.toInt(), 0xFF6B3FA0.toInt(), 0xFF2A1650.toInt(), 0xFF4F6BFF.toInt(), 0xFFD04FFF.toInt(), .55f, .1f, 1f, 0f, .15f, .2f, .2f, 0f)),
 }
 
 private fun mixArgb(a: Int, b: Int, k: Float): Int {
@@ -502,7 +502,7 @@ fun blendFeel(a: FeelParams, b: FeelParams, k: Float): FeelParams {
     val q = k.coerceIn(0f, 1f)
     fun m(x: Float, y: Float) = x * (1 - q) + y * q // exact at both ends
     return FeelParams(
-        mixArgb(a.c0, b.c0, q), mixArgb(a.c1, b.c1, q), mixArgb(a.c2, b.c2, q), m(a.lid, b.lid), m(a.slant, b.slant), m(a.open, b.open),
+        mixArgb(a.c0, b.c0, q), mixArgb(a.c1, b.c1, q), mixArgb(a.c2, b.c2, q), mixArgb(a.c3, b.c3, q), mixArgb(a.c4, b.c4, q), m(a.lid, b.lid), m(a.slant, b.slant), m(a.open, b.open),
         m(a.happy, b.happy), m(a.asym, b.asym), m(a.spike, b.spike), m(a.energy, b.energy), m(a.low, b.low),
     )
 }
@@ -588,7 +588,7 @@ class SpiritMood {
 private fun spiritHead(kind: Int, cx: Float, cy: Float) = Path().apply {
     when (kind) {
         1 -> addOval(Rect(cx - 31f, cy - 25f, cx + 31f, cy + 29f))
-        2 -> addRoundRect(RoundRect(cx - 29f, cy - 24f, cx + 29f, cy + 26f, CornerRadius(13f)))
+        2 -> addRoundRect(RoundRect(cx - 29f, cy - 22f, cx + 29f, cy + 32f, CornerRadius(13f)))
         else -> addRoundRect(RoundRect(cx - 25f, cy - 33f, cx + 25f, cy + 31f, CornerRadius(25f)))
     }
 }
@@ -649,7 +649,7 @@ private fun DrawScope.spirit(t: Float, m: AssistantMode, lv: Float, blink: Float
         val glowR = 40f + f.energy * 8 + level * 6
         drawCircle(Brush.radialGradient(listOf(c1.copy(alpha = .28f + .25f * f.energy), c1.copy(alpha = 0f)), Offset(cx, cy), glowR), glowR, Offset(cx, cy))
         val sp = if (look.spikes == 1) 0f else f.spike * floatArrayOf(.35f, .25f, 1f)[head]
-        val top = when (head) { 0 -> cy - 33f; 1 -> cy - 25f; else -> cy - 24f }
+        val top = when (head) { 0 -> cy - 33f; 1 -> cy - 25f; else -> cy - 22f }
         val hw = when (head) { 0 -> 25f; 1 -> 31f; else -> 29f }
         if (sp > .02f) {
             val n = if (head == 2) 7 else 5
