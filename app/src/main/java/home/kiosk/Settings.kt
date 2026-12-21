@@ -123,7 +123,7 @@ class Settings(private val prefs: SharedPreferences) {
     var espNoiseKey by string("esp_noise_key", "")
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */
     var assistantCharacter by bool("assistant_character", false)
-    /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE] or [ASSISTANT_ORB]. */
+    /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE], [ASSISTANT_ORB] or [ASSISTANT_SPIRIT]. */
     var assistantStyle by int("assistant_style", ASSISTANT_ROBOT)
     /** Screen corner: 0 bottom right, 1 bottom left. */
     var assistantCorner by int("assistant_corner", 0)
@@ -224,5 +224,6 @@ fun sensorListed(csv: String, id: String) = csv.split(",").map { it.trim() }.con
 const val ASSISTANT_ROBOT = 0
 const val ASSISTANT_DRONE = 1
 const val ASSISTANT_ORB = 2
+const val ASSISTANT_SPIRIT = 3
 
 val LocalSettings = compositionLocalOf<Settings> { error("Settings not provided") }
