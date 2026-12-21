@@ -171,6 +171,8 @@ class Settings(private val prefs: SharedPreferences) {
     var themeAccent by int("theme_accent", 0)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
+    /** Draw a card's `features` (quick controls under tiles, thermostats, humidifiers). */
+    var cardFeatures by bool("card_features", true)
     /** Empty = no PIN. */
     var pin by string("pin", "")
     private var hidden by string("hidden_views", "")
