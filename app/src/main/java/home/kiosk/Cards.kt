@@ -49,15 +49,20 @@ class CardContext(
     val openMoreInfo: (String) -> Unit,
     val confirm: (String, () -> Unit) -> Unit,
     val openView: (String) -> Unit,
+    val openAssist: () -> Unit,
+    val openUrl: (String) -> Unit,
     /** Edit mode shows hidden and unsupported cards (dimmed) so they can be found and removed. */
     val editing: Boolean,
 ) {
-    fun copy(editing: Boolean) = CardContext(states, call, onLock, openPopup, openMoreInfo, confirm, openView, editing)
+    fun copy(editing: Boolean) = CardContext(states, call, onLock, openPopup, openMoreInfo, confirm, openView, openAssist, openUrl, editing)
 
     /** Runs a resolved card action; null for Default, which the caller decides. */
     fun runner(act: Act, entityId: String?): (() -> Unit)? = when (act) {
         Act.Default -> null
         Act.None -> ({})
+        // Settings → Dashboard → Extra tap actions off: as before these existed, the action did nothing special.
+        Act.Assist -> if (extraActionsOn) openAssist else null
+        is Act.Url -> if (extraActionsOn) ({ openUrl(act.url) }) else null
         Act.MoreInfo -> entityId?.let { id -> { openMoreInfo(id) } } ?: ({})
         is Act.Popup -> ({ openPopup(act.hash) })
         is Act.View -> ({ openView(act.path) })
@@ -81,7 +86,7 @@ private val INTERNAL_CARDS = setOf("starting", "error", "empty-state", "recovery
 
 /** How a card is drawn. Pure, so coverage of HA's card types is unit-tested. */
 enum class Renderer {
-    HEADING, VERTICAL, HORIZONTAL, GRID, ENTITIES, CLOCK, CAMERA, MEDIA, TODO, TIMER_LIST, MARKDOWN, GRAPH, CALENDAR, WEATHER, REMOTE,
+    HEADING, VERTICAL, HORIZONTAL, GRID, ENTITIES, CLOCK, CAMERA, MEDIA, TODO, TIMER_LIST, MARKDOWN, GRAPH, CALENDAR, WEATHER, REMOTE, CHIPS, SEPARATOR,
     POPUP, ENTITY, BUTTON, GLANCE, CONDITIONAL, ENTITY_FILTER, SHORTCUT, ALERT, TOGGLE_GROUP, GAUGE, STATISTIC, PLANT,
     HUMIDIFIER, ALARM, PICTURE, IFRAME, HISTORY, STATISTICS_GRAPH, DISTRIBUTION, LOGBOOK, MAP, AREA, PICTURE_ELEMENTS,
     HOME_SUMMARY, UPDATES, ADMIN_LIST, ENERGY, AUTO_ENTITIES, UPTIME, FLEX_TABLE, UPCOMING_MEDIA, THREEDY, POWER_FLOW, NOTHING,
@@ -123,6 +128,14 @@ fun rendererOf(card: JSONObject): Renderer {
         type == "updates" -> Renderer.UPDATES
         type == "repairs" || type == "discovered-devices" -> Renderer.ADMIN_LIST
         type in INTERNAL_CARDS -> Renderer.NOTHING
+        extraCardsOn && (type == "custom:stack-in-card" || type == "custom:vertical-stack-in-card") ->
+            if (card.optString("mode") == "horizontal") Renderer.HORIZONTAL else Renderer.VERTICAL
+        extraCardsOn && type == "custom:mushroom-title-card" -> Renderer.HEADING
+        extraCardsOn && type == "custom:mushroom-chips-card" -> Renderer.CHIPS
+        extraCardsOn && type == "custom:apexcharts-card" -> Renderer.GRAPH
+        extraCardsOn && type == "custom:bubble-card" && card.optString("card_type") == "separator" -> Renderer.SEPARATOR
+        extraCardsOn && type == "custom:bubble-card" && card.optString("card_type") == "button" ->
+            if (card.text("entity").isNotEmpty()) Renderer.ENTITY else Renderer.BUTTON
         energyView(type) != null -> Renderer.ENERGY
         type == "custom:auto-entities" -> Renderer.AUTO_ENTITIES
         type == "custom:uptime-card" -> Renderer.UPTIME
@@ -159,11 +172,13 @@ private fun CardBody(card: JSONObject, ctx: CardContext, top: Boolean) {
     val type = card.optString("type")
     val children = card.optJSONArray("cards")?.objects().orEmpty()
     when (rendererOf(card)) {
-        Renderer.HEADING -> Text(
+        Renderer.HEADING -> if (type == "heading") Text(
             card.optString("heading"),
             color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
-        )
+        ) else HeadingCard(card)
+        Renderer.CHIPS -> ChipsCard(card, ctx)
+        Renderer.SEPARATOR -> SeparatorCard(card)
         Renderer.VERTICAL -> Surface(top) { Column { children.forEach { CardView(it, ctx, top = false) } } }
         Renderer.HORIZONTAL -> Surface(top) {
             Row { children.forEach { Box(Modifier.weight(1f)) { CardView(it, ctx, top = false) } } }
@@ -176,21 +191,21 @@ private fun CardBody(card: JSONObject, ctx: CardContext, top: Boolean) {
                 }
             }
         }
-        Renderer.ENTITIES -> Surface(top) { Rows(card, entityRows(card), ctx) }
+        Renderer.ENTITIES -> Surface(top) { WithHeaderFooter(card, ctx) { Rows(card, entityRows(card, specialRowsOn), ctx) } }
         Renderer.CLOCK -> Clock()
         Renderer.CAMERA -> CameraCard(card, ctx)
         Renderer.MEDIA -> MediaCard(card, ctx)
         Renderer.TODO -> TodoCard(card, ctx)
         Renderer.TIMER_LIST -> TimerListCard(card, ctx)
         Renderer.MARKDOWN -> MarkdownCard(card, ctx)
-        Renderer.GRAPH -> GraphCard(card, ctx)
+        Renderer.GRAPH -> GraphCard(if (type == "custom:apexcharts-card") apexAsGraph(card) else card, ctx)
         Renderer.CALENDAR -> CalendarCard(card, ctx)
         Renderer.WEATHER -> WeatherCard(card, ctx)
         Renderer.REMOTE -> RemoteCard(card, ctx)
         Renderer.POPUP -> if (ctx.editing) Placeholder("Pop-up · ${popupTitle(card)}", top)
         Renderer.ENTITY -> Surface(top) { EntityCard(card, ctx) }
         Renderer.BUTTON -> Surface(top) { ActionButton(card, ctx) }
-        Renderer.GLANCE -> Surface(top) { GlanceCard(card, ctx) }
+        Renderer.GLANCE -> Surface(top) { WithHeaderFooter(card, ctx) { GlanceCard(card, ctx) } }
         // The inner card decides its own surface, as if it sat here directly.
         Renderer.CONDITIONAL -> card.optJSONObject("card")?.let { inner ->
             val met = conditionsMet(card.optJSONArray("conditions"), "", ctx.states)
@@ -257,7 +272,7 @@ private fun Rows(card: JSONObject, rows: List<JSONObject>, ctx: CardContext) {
         CardTitle(card.text("title"), Modifier.padding(start = 16.dp, top = 8.dp))
         // A card-wide secondary_info (e.g. "last-changed") applies to rows that don't set their own.
         val info = card.text("secondary_info")
-        rows.forEach { EntityCard(if (info.isNotEmpty() && !it.has("secondary_info")) JSONObject(it.toString()).put("secondary_info", info) else it, ctx) }
+        rows.forEach { RowItem(if (info.isNotEmpty() && !it.has("secondary_info")) JSONObject(it.toString()).put("secondary_info", info) else it, ctx) }
     }
 }
 

@@ -260,6 +260,17 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 }
             }
 
+            if (page == PAGE_DASHBOARD) Group("Cards and rules") {
+                Toggle("Extra tap actions (Assist, links)", settings.extraActions) { settings.extraActions = it }
+                Text("Lets a card's tap open Assist or a link. Off: those taps do what they did before.", color = TextDim, fontSize = 13.sp)
+                Toggle("Draw extra custom cards", settings.extraCards) { settings.extraCards = it }
+                Text("Stack-in-card, Mushroom title and chips, ApexCharts and Bubble Card button and separator.", color = TextDim, fontSize = 13.sp)
+                Toggle("Use screen, user, time and location rules", settings.visibilityRules) { settings.visibilityRules = it }
+                Text("Cards with these visibility conditions follow them. Off: they always show.", color = TextDim, fontSize = 13.sp)
+                Toggle("Draw special rows and card headers", settings.specialRows) { settings.specialRows = it }
+                Text("Divider, section, link, button, attribute and conditional rows, and the header and footer of entities and glance cards.", color = TextDim, fontSize = 13.sp)
+            }
+
             if (page == PAGE_SCREEN) Group("") {
                 Toggle("Keep screen on", settings.keepScreenOn) { settings.keepScreenOn = it }
                 Toggle("Fullscreen (hide status and navigation bars)", settings.fullscreen) { settings.fullscreen = it }
@@ -709,6 +720,20 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Swatches(ACCENTS.map { it.second }, settings.themeAccent) { settings.themeAccent = it }
                 Text(
                     "Graphite and Amber are the original look. Black suits screens that glow in a dark room. Changes show right away.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
+            if (page == PAGE_APPEARANCE) Group("Home Assistant theme") {
+                Toggle("Use Home Assistant theme", settings.useHaTheme) { settings.useHaTheme = it }
+                val names = listOf("") + haThemes.keys.sorted()
+                if (settings.useHaTheme) Choices(
+                    names.mapIndexed { i, n -> i to (n.ifEmpty { "Default" + haDefaultTheme.takeIf { d -> d.isNotEmpty() && d != "default" }?.let { d -> " ($d)" }.orEmpty() }) },
+                    names.indexOf(settings.haThemeName).coerceAtLeast(0),
+                ) { settings.haThemeName = names[it] }
+                Text(
+                    "Takes the accent, background, card and secondary text colours from the theme. Colours HA gives as variables are ignored. " +
+                        "There is no light mode: a theme with a light background only changes the accent.",
                     color = TextDim, fontSize = 13.sp,
                 )
             }
