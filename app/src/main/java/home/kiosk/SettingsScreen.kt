@@ -237,6 +237,11 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 }
             }
 
+            if (page == PAGE_DASHBOARD) Group("Card quick controls") {
+                Toggle("Card quick controls (features)", settings.cardFeatures) { settings.cardFeatures = it }
+                Text("Draws the sliders, mode buttons and toggles a tile, thermostat or humidifier card has under it. Only this tablet's view changes.", color = TextDim, fontSize = 13.sp)
+            }
+
             if (page == PAGE_DASHBOARD) config?.let { cfg ->
                 Group("Views") {
                     Text("Switched-off views don't get a tab, but cards can still open them.", color = TextDim, fontSize = 13.sp)
