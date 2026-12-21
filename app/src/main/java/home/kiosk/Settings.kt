@@ -185,6 +185,8 @@ class Settings(private val prefs: SharedPreferences) {
     var pin by string("pin", "")
     private var hidden by string("hidden_views", "")
     var lastView by string("last_view", "")
+    /** Draw a card's `features` (quick controls under tiles, thermostats, humidifiers). */
+    var cardFeatures by bool("card_features", true)
 
     /** Views are shown by default; this records the ones switched off, per dashboard. */
     fun isViewHidden(dashboard: String, viewKey: String) = "$dashboard/$viewKey" in hidden.split('\n')

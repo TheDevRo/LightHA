@@ -278,16 +278,19 @@ fun EntityCard(card: JSONObject, ctx: CardContext) {
     val label = primary?.takeIf { "{{" !in it && "{%" !in it } ?: cardName(card) ?: e.name
     // No tap_action and nothing sensible to toggle (thermostat, sensor): open more-info, like HA.
     val onTap = ctx.runner(tapAct(card, id), id) ?: if (tapService(e) == null) ({ ctx.openMoreInfo(id) }) else null
-    EntityRow(
-        e, label, ctx.call, ctx.onLock, onTap,
-        onHold = ctx.runner(holdAct(card, id), id),
-        // Only when configured: listening for double taps delays every single tap slightly.
-        onDoubleTap = card.optJSONObject("double_tap_action")?.let { ctx.runner(doubleTapAct(card, id), id) },
-        secondary = secondary?.takeIf { "{{" !in it && "{%" !in it }
-            ?: card.text("secondary_info").takeIf { it == "last-changed" || it == "last-updated" }?.let { timeText(e.lastChanged) },
-        templateColor = mushroomColor(color),
-        hasTemplateColor = color != null && "{{" !in color,
-    )
+    Column {
+        EntityRow(
+            e, label, ctx.call, ctx.onLock, onTap,
+            onHold = ctx.runner(holdAct(card, id), id),
+            // Only when configured: listening for double taps delays every single tap slightly.
+            onDoubleTap = card.optJSONObject("double_tap_action")?.let { ctx.runner(doubleTapAct(card, id), id) },
+            secondary = secondary?.takeIf { "{{" !in it && "{%" !in it }
+                ?: card.text("secondary_info").takeIf { it == "last-changed" || it == "last-updated" }?.let { timeText(e.lastChanged) },
+            templateColor = mushroomColor(color),
+            hasTemplateColor = color != null && "{{" !in color,
+        )
+        CardFeatures(card, ctx)
+    }
 }
 
 /** Entity-less button card: a name that runs its tap_action (e.g. camera PTZ presets). */
