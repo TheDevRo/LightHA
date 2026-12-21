@@ -303,6 +303,7 @@ fun HumidifierCard(card: JSONObject, ctx: CardContext) {
     val min = a.optDouble("min_humidity", 0.0)
     val max = a.optDouble("max_humidity", 100.0)
     fun set(v: Double) = ctx.call("humidifier", "set_humidity", listOf(e.id), JSONObject().put("humidity", v.coerceIn(min, max).toInt()))
+    Column {
     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable { ctx.openMoreInfo(e.id) }) {
             Text(card.text("name").ifEmpty { e.name }, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -318,6 +319,8 @@ fun HumidifierCard(card: JSONObject, ctx: CardContext) {
         RoundButton(Icons.Rounded.Power, bg = if (e.state == "on") Amber else Chip, tint = if (e.state == "on") CardBg else Color.White) {
             ctx.call("humidifier", "toggle", listOf(e.id), null)
         }
+    }
+    CardFeatures(card, ctx)
     }
 }
 
@@ -383,6 +386,7 @@ fun AlarmCard(card: JSONObject, ctx: CardContext) {
                 }
             }
         }
+        CardFeatures(card, ctx)
     }
 }
 

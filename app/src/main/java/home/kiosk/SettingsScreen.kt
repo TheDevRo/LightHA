@@ -237,6 +237,11 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 }
             }
 
+            if (page == PAGE_DASHBOARD) Group("Card quick controls") {
+                Toggle("Card quick controls (features)", settings.cardFeatures) { settings.cardFeatures = it }
+                Text("Draws the sliders, mode buttons and toggles a tile, thermostat or humidifier card has under it. Only this tablet's view changes.", color = TextDim, fontSize = 13.sp)
+            }
+
             if (page == PAGE_DASHBOARD) config?.let { cfg ->
                 Group("Views") {
                     Text("Switched-off views don't get a tab, but cards can still open them.", color = TextDim, fontSize = 13.sp)
@@ -275,6 +280,18 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                         settings.brightness, { settings.brightness = it }, valueRange = 0.05f..1f,
                         colors = SliderDefaults.colors(thumbColor = Amber, activeTrackColor = Amber, inactiveTrackColor = Chip),
                     )
+                }
+                Toggle("Auto brightness from light sensor", settings.autoBrightness) { settings.autoBrightness = it }
+                Text(
+                    "Follows the tablet's light sensor, slowly. Only while Use system brightness is on: a brightness set above or by Home Assistant wins.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+                if (settings.autoBrightness) {
+                    val colors = SliderDefaults.colors(thumbColor = Amber, activeTrackColor = Amber, inactiveTrackColor = Chip)
+                    Text("Darkest ${(settings.autoBrightnessMin * 100).toInt()}%", color = Color.White, fontSize = 15.sp)
+                    Slider(settings.autoBrightnessMin, { settings.autoBrightnessMin = it.coerceAtMost(settings.autoBrightnessMax) }, valueRange = 0.05f..1f, colors = colors)
+                    Text("Brightest ${(settings.autoBrightnessMax * 100).toInt()}%", color = Color.White, fontSize = 15.sp)
+                    Slider(settings.autoBrightnessMax, { settings.autoBrightnessMax = it.coerceAtLeast(settings.autoBrightnessMin) }, valueRange = 0.05f..1f, colors = colors)
                 }
             }
 
@@ -358,6 +375,9 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                     if (on && !granted) askCamera.launch(Manifest.permission.CAMERA) else settings.cameraMotion = on
                 }
+                val hasProximity = remember { (context.getSystemService(android.content.Context.SENSOR_SERVICE) as android.hardware.SensorManager).getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) != null }
+                if (hasProximity) Toggle("Wake when someone comes close (proximity sensor)", settings.proximityWake) { settings.proximityWake = it }
+                else Text("This tablet has no proximity sensor.", color = TextDim, fontSize = 13.sp)
                 if (settings.cameraMotion) {
                     Text("Sensitivity", color = Color.White, fontSize = 15.sp)
                     Choices(listOf(15 to "Low", 6 to "Medium", 2 to "High"), settings.motionSensitivity) { settings.motionSensitivity = it }
@@ -737,6 +757,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Text("Columns", color = Color.White, fontSize = 15.sp)
                 Choices(listOf(0 to "Auto", 1 to "1", 2 to "2", 3 to "3", 4 to "4"), settings.dashColumns) { settings.dashColumns = it }
                 Toggle("Compact spacing", settings.dashCompact) { settings.dashCompact = it }
+                Toggle("Follow HA layout (panel, sidebar, section sizes)", settings.followHaLayout) { settings.followHaLayout = it }
+                Toggle("Detailed badges", settings.detailedBadges) { settings.detailedBadges = it }
+                Text(
+                    "Follow HA layout uses each view's panel, sidebar, max columns, section width and card height. Off keeps the columns above. " +
+                        "Detailed badges show badge icons, pictures and state_content.",
+                    color = TextDim, fontSize = 13.sp,
+                )
                 Text(
                     "Auto fits as many columns as the screen has room for. A set number stretches each dashboard section to fill its share " +
                         "of the width. Only changes this tablet; the dashboard in Home Assistant stays the same.",

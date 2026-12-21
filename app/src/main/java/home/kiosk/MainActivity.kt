@@ -43,6 +43,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -103,6 +106,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
+import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -291,6 +295,40 @@ class MainActivity : ComponentActivity() {
                 delay(15_000)
             }
         }
+        // Sensors are registered only while their toggle is on (battery).
+        lifecycleScope.launch {
+            snapshotFlow { settings.proximityWake }.collectLatest { on ->
+                val sm = getSystemService(SENSOR_SERVICE) as SensorManager
+                val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY)
+                if (!on || s == null) return@collectLatest
+                var near = false
+                val l = object : SensorEventListener {
+                    override fun onSensorChanged(e: SensorEvent) {
+                        val n = e.values[0] < s.maximumRange
+                        if (n && !near) wakeFromSensor()
+                        near = n
+                    }
+                    override fun onAccuracyChanged(s: android.hardware.Sensor, accuracy: Int) {}
+                }
+                sm.registerListener(l, s, SensorManager.SENSOR_DELAY_NORMAL)
+                try { awaitCancellation() } finally { sm.unregisterListener(l) }
+            }
+        }
+        lifecycleScope.launch {
+            snapshotFlow { settings.autoBrightness }.collectLatest { on ->
+                autoLevel = null
+                if (on) {
+                    val smoother = BrightnessSmoother()
+                    while (true) {
+                        val next = lux?.let { smoother.next(luxToBrightness(it, settings.autoBrightnessMin, settings.autoBrightnessMax), SystemClock.elapsedRealtime()) }
+                        // Only on a visible change: applyWindow also re-hides the system bars, which would fight a swipe.
+                        if (next != null && abs(next - (autoLevel ?: -1f)) >= 0.005f) { autoLevel = next; applyWindow() }
+                        delay(1000)
+                    }
+                }
+                applyWindow()
+            }
+        }
         lifecycleScope.launch { snapshotFlow { settings.cameraMotion to settings.motionCamera }.collect { applyMotion() } }
 
         // Sensors go to HA when switched on; everything known so far is resent after each (re)connect.
@@ -321,6 +359,8 @@ class MainActivity : ComponentActivity() {
                 report(*listOfNotNull(
                     Sensor("wifi_signal", "Wifi signal", rssi, "signal_strength", "dBm").takeIf { rssi > -127 }, // -127 = not connected
                     lux?.let { Sensor("light", "Light", Math.round(it), "illuminance", "lx") },
+                    Sensor("free_storage", "Free storage", Math.round(android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes / 1e8) / 10.0, "data_size", "GB"),
+                    Sensor("last_reboot", "Last reboot", iso.format(java.util.Date(System.currentTimeMillis() - SystemClock.elapsedRealtime())), "timestamp"),
                     Runtime.getRuntime().let { Sensor("app_memory", "App memory", (it.totalMemory() - it.freeMemory() + Debug.getNativeHeapAllocatedSize()) shr 20, "data_size", "MB") },
                 ).toTypedArray())
                 delay(60_000)
@@ -424,11 +464,14 @@ class MainActivity : ComponentActivity() {
 
     /** Wake, then report binary_sensor.kiosk_<device>_motion to HA: on now, off after a quiet minute. */
     private fun onMotion() {
-        if (!offHours()) { wakeScreen(); lastMotion.value = SystemClock.elapsedRealtime() }
+        wakeFromSensor()
         if (motionOff?.isActive != true) reportMotion(true)
         motionOff?.cancel()
         motionOff = lifecycleScope.launch { delay(60_000); reportMotion(false) }
     }
+
+    /** The wake camera motion and the proximity sensor share: screen on (also under the Android dream) and out of the in-app screensaver. */
+    private fun wakeFromSensor() { if (!offHours()) { wakeScreen(); lastMotion.value = SystemClock.elapsedRealtime() } }
 
     private fun reportMotion(on: Boolean) = report(Sensor("camera_motion", "Camera motion", on, "motion"))
 
@@ -638,6 +681,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Brightness the light sensor asks for; null while auto brightness is off or has no reading. */
+    private var autoLevel: Float? = null
+
     /** Latest ambient light in lux; null on tablets without a light sensor. */
     private var lux: Float? = null
     private val light = object : SensorEventListener {
@@ -653,6 +699,7 @@ class MainActivity : ComponentActivity() {
         window.attributes = window.attributes.apply {
             screenBrightness = when {
                 saverActive -> settings.screensaverBrightness
+                settings.brightness < 0 && autoLevel != null -> autoLevel!!
                 settings.brightness < 0 -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 else -> settings.brightness
             }
@@ -966,23 +1013,65 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 /** One view: badges, then its sections in a staggered grid. */
 @Composable
 private fun ViewPage(cfg: JSONObject, view: Int, ctx: CardContext, editsFor: (Int, Int) -> SectionEdits?) {
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // The view's HA background image, faded to its opacity, under the cards (decoded once, cached).
         viewBackground(viewsOf(cfg).getOrNull(view))?.let { (url, alpha) ->
             rememberImage(url)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = alpha) }
         }
         val settings = LocalSettings.current
         val gap = if (settings.dashCompact) 8.dp else 16.dp
-        LazyVerticalStaggeredGrid(
-            columns = settings.dashColumns.let { if (it in 1..4) StaggeredGridCells.Fixed(it) else StaggeredGridCells.Adaptive(300.dp) },
-            contentPadding = PaddingValues(if (settings.dashCompact) 10.dp else 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalItemSpacing = gap,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item(span = StaggeredGridItemSpan.FullLine) { Badges(badgesOf(cfg, view), ctx) }
-            sectionsOf(cfg, view).forEachIndexed { s, cards ->
-                item(key = "v$view-s$s") { Section(cards, ctx, editsFor(view, s)) }
+        val pad = if (settings.dashCompact) 10.dp else 20.dp
+        // Layout keys are followed only when asked for, and never while editing (edit indices are per section).
+        val follow = settings.followHaLayout && editsFor(view, 0) == null
+        val v = viewsOf(cfg).getOrNull(view)
+        val kind = if (follow) viewKind(v) else ViewKind.MASONRY
+        val widthDp = maxWidth.value.toInt()
+        when (kind) {
+            ViewKind.PANEL -> Box(Modifier.fillMaxSize().padding(pad)) {
+                sectionsOf(cfg, view).firstOrNull()?.firstOrNull { visible(it, ctx.states) }?.let { CardView(it, ctx) }
+            }
+            ViewKind.SIDEBAR -> {
+                val (main, side) = sidebarSplit(sectionsOf(cfg, view).firstOrNull().orEmpty())
+                val badges = badgesOf(cfg, view)
+                if (sidebarStacked(widthDp)) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    item { Badges(badges, ctx) }
+                    item { Section(main, ctx, null, true) }
+                    item { Section(side, ctx, null, true) }
+                } else Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    LazyColumn(Modifier.weight(2f), contentPadding = PaddingValues(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        item { Badges(badges, ctx) }
+                        item { Section(main, ctx, null, true) }
+                    }
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        item { Section(side, ctx, null, true) }
+                    }
+                }
+            }
+            else -> {
+                val sections = follow && kind == ViewKind.SECTIONS
+                // HA's default max_columns is 4.
+                val cols = if (sections) gridColumns(widthDp, settings.dashColumns, v?.optInt("max_columns", 4) ?: 4) else 0
+                val spans = if (sections) sectionSpans(cfg, view) else emptyList()
+                // header: only `card` and `badges_position` are followed; its `layout` (alignment) is skipped.
+                val header = if (sections) v?.optJSONObject("header") else null
+                val badgesBottom = header?.optString("badges_position") == "bottom"
+                LazyVerticalStaggeredGrid(
+                    columns = if (sections) StaggeredGridCells.Fixed(cols)
+                    else settings.dashColumns.let { if (it in 1..4) StaggeredGridCells.Fixed(it) else StaggeredGridCells.Adaptive(300.dp) },
+                    contentPadding = PaddingValues(pad),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalItemSpacing = gap,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    header?.optJSONObject("card")?.let { item(span = StaggeredGridItemSpan.FullLine) { CardView(it, ctx) } }
+                    if (!badgesBottom) item(span = StaggeredGridItemSpan.FullLine) { Badges(badgesOf(cfg, view), ctx) }
+                    sectionsOf(cfg, view).forEachIndexed { s, cards ->
+                        // shortcut: a staggered grid spans one lane or all, so a partial column_span stays one lane.
+                        val span = if ((spans.getOrNull(s) ?: 1) >= cols && sections) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane
+                        item(key = "v$view-s$s", span = span) { Section(cards, ctx, editsFor(view, s), sections) }
+                    }
+                    if (badgesBottom) item(span = StaggeredGridItemSpan.FullLine) { Badges(badgesOf(cfg, view), ctx) }
+                }
             }
         }
     }
@@ -992,14 +1081,15 @@ class SectionEdits(val move: (Int, Int) -> Unit, val remove: (Int) -> Unit, val 
 
 /** One HA section: cards packed into rows of the 12-column grid. [edit] non-null = edit mode. */
 @Composable
-private fun Section(cards: List<JSONObject>, ctx: CardContext, edit: SectionEdits?) {
+private fun Section(cards: List<JSONObject>, ctx: CardContext, edit: SectionEdits?, followRows: Boolean = false) {
     val shown = if (edit != null) cards else cards.filter { visible(it, ctx.states) && !isPopup(it) }
     val gap = if (LocalSettings.current.dashCompact) 6.dp else 12.dp
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
         packRows(shown).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                 row.forEach { card ->
-                    Box(Modifier.weight(widthOf(card).toFloat())) {
+                    val minH = if (followRows) minHeightDp(card) else null
+                    Box(Modifier.weight(widthOf(card).toFloat()).then(if (minH != null) Modifier.heightIn(min = minH.dp) else Modifier)) {
                         if (edit == null) CardView(card, ctx) else {
                             val i = cards.indexOf(card)
                             EditFrame({ edit.move(i, -1) }, { edit.move(i, 1) }, { edit.rename(i) }, { edit.remove(i) }) { CardView(card, ctx) }

@@ -45,10 +45,16 @@ class Settings(private val prefs: SharedPreferences) {
     var motionSensitivity by int("motion_sensitivity", 6)
     /** Camera that watches for motion, as Camera.CameraInfo facing: 1 front, 0 back. Falls back to the first camera. */
     var motionCamera by int("motion_camera", 1)
+    /** Wake when the proximity sensor sees something close. */
+    var proximityWake by bool("proximity_wake", false)
+    /** Follow the light sensor for window brightness (only while [brightness] follows the system). */
+    var autoBrightness by bool("auto_brightness", false)
+    var autoBrightnessMin by float("auto_brightness_min", 0.1f)
+    var autoBrightnessMax by float("auto_brightness_max", 1f)
     /** Report battery and camera motion to HA as a mobile_app device. */
     var reportSensors by bool("report_sensors", false)
-    /** Sensor ids the user allows to be reported to HA (comma-separated). Default: every id in [REPORTABLE_SENSORS]. */
-    var reportedSensors by string("reported_sensors", REPORTABLE_SENSORS.joinToString(",") { it.first })
+    /** Sensor ids the user allows to be reported to HA (comma-separated). Default: [REPORTABLE_SENSORS] except [OPT_IN_SENSORS]. */
+    var reportedSensors by string("reported_sensors", REPORTABLE_SENSORS.map { it.first }.filter { it !in OPT_IN_SENSORS }.joinToString(","))
     fun allowsSensor(id: String) = sensorListed(reportedSensors, id)
     /** The mobile_app webhook HA handed out when this tablet registered; empty = not registered yet. */
     var mobileWebhook by string("mobile_webhook", "")
@@ -182,10 +188,16 @@ class Settings(private val prefs: SharedPreferences) {
     var specialRows by bool("special_rows", true)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
+    /** Follow HA view layouts: panel, sidebar, section column_span/max_columns, card rows. Off = the tablet's own grid. */
+    var followHaLayout by bool("follow_ha_layout", false)
+    /** New-style badge options: icon, entity picture, state_content. */
+    var detailedBadges by bool("detailed_badges", true)
     /** Empty = no PIN. */
     var pin by string("pin", "")
     private var hidden by string("hidden_views", "")
     var lastView by string("last_view", "")
+    /** Draw a card's `features` (quick controls under tiles, thermostats, humidifiers). */
+    var cardFeatures by bool("card_features", true)
 
     /** Views are shown by default; this records the ones switched off, per dashboard. */
     fun isViewHidden(dashboard: String, viewKey: String) = "$dashboard/$viewKey" in hidden.split('\n')
@@ -227,7 +239,12 @@ val REPORTABLE_SENSORS = listOf(
     "volume_music" to "Volume music",
     "screen" to "Screen",
     "camera_motion" to "Camera motion",
+    "free_storage" to "Free storage",
+    "last_reboot" to "Last reboot",
 )
+
+/** Sensors added after release: off until the user ticks them, since each one is a new entity in their HA. */
+val OPT_IN_SENSORS = setOf("free_storage", "last_reboot")
 
 /** Whether [id] is in the comma-separated [csv] (see [Settings.reportedSensors]). */
 fun sensorListed(csv: String, id: String) = csv.split(",").map { it.trim() }.contains(id)

@@ -203,7 +203,7 @@ private fun BigSwitch(e: Entity, toggle: () -> Unit) {
 
 /** A slider that only calls HA when the finger lifts, and follows HA's value otherwise. */
 @Composable
-private fun ValueSlider(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onSet: (Float) -> Unit) {
+fun ValueSlider(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onSet: (Float) -> Unit) {
     var local by remember(value) { mutableFloatStateOf(value.coerceIn(range)) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Slider(
