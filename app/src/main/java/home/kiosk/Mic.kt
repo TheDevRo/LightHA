@@ -121,14 +121,19 @@ suspend fun recordMicTest(settings: Settings, audio: AudioManager?, onLevel: (Fl
 suspend fun playPcm(pcm: ShortArray, onProgress: (Float) -> Unit = {}) = withContext(Dispatchers.IO) {
     val format = AudioFormat.Builder().setSampleRate(16_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
     val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-    val track = AudioTrack(attrs, format, 2 * pcm.size, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE)
+    // Streamed, not MODE_STATIC: a 60 s recording is ~1.9 MB, more than old tablets give a static track.
+    val size = maxOf(AudioTrack.getMinBufferSize(16_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200)
+    val track = AudioTrack(attrs, format, size, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE)
     try {
-        track.write(pcm, 0, pcm.size)
         track.play()
-        val until = SystemClock.elapsedRealtime() + pcm.size / 16 + 1_000
-        while (coroutineContext.isActive && track.playbackHeadPosition < pcm.size && SystemClock.elapsedRealtime() < until) {
-            onProgress(track.playbackHeadPosition / pcm.size.toFloat())
-            delay(50)
+        var at = 0
+        while (coroutineContext.isActive && at < pcm.size) {
+            val n = track.write(pcm, at, minOf(1600, pcm.size - at)) // 100 ms, blocking
+            if (n <= 0) break
+            at += n
+            onProgress(at / pcm.size.toFloat())
         }
-    } finally { track.release() }
+        val until = SystemClock.elapsedRealtime() + 1_000 // let the buffered tail play out
+        while (coroutineContext.isActive && track.playbackHeadPosition < at && SystemClock.elapsedRealtime() < until) delay(50)
+    } finally { runCatching { track.stop() }; track.release() }
 }
