@@ -1,6 +1,5 @@
 package home.kiosk
 
-import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -79,7 +78,7 @@ class HaClient(private val baseUrl: String, @Volatile private var token: String,
             } catch (e: HaAuth.Revoked) {
                 _status.value = Status.AUTH_FAILED
             } catch (e: Exception) {
-                Log.w(TAG, "token refresh failed: $e")
+                AppLog.w(TAG, "token refresh failed: $e")
                 reconnect()
             }
         }
@@ -186,7 +185,7 @@ class HaClient(private val baseUrl: String, @Volatile private var token: String,
     private val listener = object : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             val msg = JSONObject(text)
-            if (msg.optString("type") == "result" && !msg.optBoolean("success")) Log.w(TAG, "request failed: $text")
+            if (msg.optString("type") == "result" && !msg.optBoolean("success")) AppLog.w(TAG, "request failed: $text")
             when (msg.getString("type")) {
                 // auth is the one message without an id
                 "auth_required" -> webSocket.send(JSONObject().put("type", "auth").put("access_token", token).toString())
@@ -206,7 +205,7 @@ class HaClient(private val baseUrl: String, @Volatile private var token: String,
                     }
                 }
                 "auth_invalid" -> {
-                    Log.e(TAG, "auth_invalid: ${msg.optString("message")}")
+                    AppLog.e(TAG, "auth_invalid: ${msg.optString("message")}")
                     if (refreshToken.isNotEmpty() && !authRetried) {
                         authRetried = true
                         tokenExpiresAt = 0 // access token went stale (e.g. tablet clock jumped): renew once and retry
@@ -233,7 +232,7 @@ class HaClient(private val baseUrl: String, @Volatile private var token: String,
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            Log.w(TAG, "socket failed: $t")
+            AppLog.w(TAG, "socket failed: $t")
             reconnect()
         }
 
