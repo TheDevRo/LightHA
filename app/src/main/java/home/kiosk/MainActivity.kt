@@ -711,7 +711,9 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     }
     LaunchedEffect(settings.useHaTheme, settings.haThemeName, haThemes, haDefaultTheme) { refreshHaColors(settings) }
     var clock by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(settings.visibilityRules) { while (settings.visibilityRules) { clock = System.currentTimeMillis(); delay(30_000) } }
+    // Ticks only when the dashboard has a time rule: a new environment redraws every card that checks visibility.
+    val hasTimeRule = remember(cfg) { cfg?.toString()?.contains(Regex("\"condition\":\\s*\"time\"")) == true }
+    LaunchedEffect(settings.visibilityRules, hasTimeRule) { while (settings.visibilityRules && hasTimeRule) { clock = System.currentTimeMillis(); delay(60_000 - clock % 60_000) } }
     val widthDp = LocalConfiguration.current.screenWidthDp
     val where = userLocation(user?.id, states)
     SideEffect { ruleEnv = if (settings.visibilityRules) ruleEnvAt(clock, widthDp, user?.id, where) else null }
