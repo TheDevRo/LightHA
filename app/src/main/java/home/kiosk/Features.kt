@@ -128,7 +128,7 @@ fun featureOf(f: JSONObject, e: Entity): List<Feat> {
         "alarm-modes" -> if (a.optString("code_format").isNotEmpty() && a.optString("code_format") != "null") emptyList() else {
             val bits = mapOf("armed_home" to 1L, "armed_away" to 2L, "armed_night" to 4L, "armed_custom_bypass" to 16L, "armed_vacation" to 32L)
             val all = bits.filter { has(it.value) }.keys.toList() + "disarmed"
-            list(*pick(all, f.strings("states")).map { s ->
+            list(*pick(all, f.strings("modes") ?: f.strings("states")).map { s ->
                 o(human(s.removePrefix("armed_")).let { if (s == "disarmed") "Disarm" else it }, if (s == "disarmed") "alarm_disarm" else "alarm_arm_" + s.removePrefix("armed_"), null, e.state == s, "alarm_control_panel")
             }.toTypedArray())
         }
