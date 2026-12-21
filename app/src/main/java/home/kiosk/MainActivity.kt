@@ -289,6 +289,39 @@ class MainActivity : ComponentActivity() {
                 delay(15_000)
             }
         }
+        // Sensors are registered only while their toggle is on (battery).
+        lifecycleScope.launch {
+            snapshotFlow { settings.proximityWake }.collectLatest { on ->
+                val sm = getSystemService(SENSOR_SERVICE) as SensorManager
+                val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY)
+                if (!on || s == null) return@collectLatest
+                var near = false
+                val l = object : SensorEventListener {
+                    override fun onSensorChanged(e: SensorEvent) {
+                        val n = e.values[0] < s.maximumRange
+                        if (n && !near) wakeFromSensor()
+                        near = n
+                    }
+                    override fun onAccuracyChanged(s: android.hardware.Sensor, accuracy: Int) {}
+                }
+                sm.registerListener(l, s, SensorManager.SENSOR_DELAY_NORMAL)
+                try { awaitCancellation() } finally { sm.unregisterListener(l) }
+            }
+        }
+        lifecycleScope.launch {
+            snapshotFlow { settings.autoBrightness }.collectLatest { on ->
+                autoLevel = null
+                if (on) {
+                    val smoother = BrightnessSmoother()
+                    while (true) {
+                        lux?.let { autoLevel = smoother.next(luxToBrightness(it, settings.autoBrightnessMin, settings.autoBrightnessMax), SystemClock.elapsedRealtime()) }
+                        applyWindow()
+                        delay(1000)
+                    }
+                }
+                applyWindow()
+            }
+        }
         lifecycleScope.launch { snapshotFlow { settings.cameraMotion to settings.motionCamera }.collect { applyMotion() } }
 
         // Sensors go to HA when switched on; everything known so far is resent after each (re)connect.
@@ -319,6 +352,8 @@ class MainActivity : ComponentActivity() {
                 report(*listOfNotNull(
                     Sensor("wifi_signal", "Wifi signal", rssi, "signal_strength", "dBm").takeIf { rssi > -127 }, // -127 = not connected
                     lux?.let { Sensor("light", "Light", Math.round(it), "illuminance", "lx") },
+                    Sensor("free_storage", "Free storage", Math.round(android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes / 1e8) / 10.0, "data_size", "GB"),
+                    Sensor("last_reboot", "Last reboot", iso.format(java.util.Date(System.currentTimeMillis() - SystemClock.elapsedRealtime())), "timestamp"),
                     Runtime.getRuntime().let { Sensor("app_memory", "App memory", (it.totalMemory() - it.freeMemory() + Debug.getNativeHeapAllocatedSize()) shr 20, "data_size", "MB") },
                 ).toTypedArray())
                 delay(60_000)
@@ -422,11 +457,14 @@ class MainActivity : ComponentActivity() {
 
     /** Wake, then report binary_sensor.kiosk_<device>_motion to HA: on now, off after a quiet minute. */
     private fun onMotion() {
-        if (!offHours()) { wakeScreen(); lastMotion.value = SystemClock.elapsedRealtime() }
+        wakeFromSensor()
         if (motionOff?.isActive != true) reportMotion(true)
         motionOff?.cancel()
         motionOff = lifecycleScope.launch { delay(60_000); reportMotion(false) }
     }
+
+    /** The wake camera motion and the proximity sensor share: screen on (also under the Android dream) and out of the in-app screensaver. */
+    private fun wakeFromSensor() { if (!offHours()) { wakeScreen(); lastMotion.value = SystemClock.elapsedRealtime() } }
 
     private fun reportMotion(on: Boolean) = report(Sensor("camera_motion", "Camera motion", on, "motion"))
 
@@ -636,6 +674,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Brightness the light sensor asks for; null while auto brightness is off or has no reading. */
+    private var autoLevel: Float? = null
+
     /** Latest ambient light in lux; null on tablets without a light sensor. */
     private var lux: Float? = null
     private val light = object : SensorEventListener {
@@ -651,6 +692,7 @@ class MainActivity : ComponentActivity() {
         window.attributes = window.attributes.apply {
             screenBrightness = when {
                 saverActive -> settings.screensaverBrightness
+                settings.brightness < 0 && autoLevel != null -> autoLevel!!
                 settings.brightness < 0 -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 else -> settings.brightness
             }
