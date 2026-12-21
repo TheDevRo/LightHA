@@ -3,6 +3,12 @@ package home.kiosk
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -311,7 +317,8 @@ fun Badges(badges: List<JSONObject>, ctx: CardContext) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { b ->
             val e = ctx.states[b.optString("entity")]
-            val text = if (isTemplateBadge(b)) {
+            val newStyle = LocalSettings.current.detailedBadges && b.optString("type") == "entity" && e != null
+            val text = if (newStyle) badgeText(b, e!!) else if (isTemplateBadge(b)) {
                 listOfNotNull(
                     rememberTemplate(b.text("label").takeIf { it.isNotEmpty() }, e?.id),
                     rememberTemplate(b.text("content").takeIf { it.isNotEmpty() }, e?.id),
@@ -320,12 +327,14 @@ fun Badges(badges: List<JSONObject>, ctx: CardContext) {
                 (cardName(b) ?: e!!.name).takeIf { b.optBoolean("show_name", true) },
                 stateText(e!!).takeIf { b.optBoolean("show_state", true) && it.isNotEmpty() },
             ).joinToString(" · ")
-            if (text.isEmpty()) return@forEach
+            val picture = if (newStyle && b.optBoolean("show_entity_picture", false)) rememberImage(e!!.attributes.text("entity_picture").takeIf { it.isNotEmpty() }) else null
+            val showIcon = newStyle && picture == null && b.optBoolean("show_icon", true)
+            if (text.isEmpty() && picture == null && !showIcon) return@forEach
             val color = mushroomColor(rememberTemplate(b.text("color").takeIf { it.isNotEmpty() }, e?.id))
             // Badges default to more-info on tap, like HA's.
             val tap = ctx.runner(tapAct(b, e?.id), e?.id) ?: e?.let { { ctx.openMoreInfo(it.id) } } ?: {}
-            Text(
-                text, color = Color.White, fontSize = 13.sp, maxLines = 1,
+            Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(color?.copy(alpha = 0.35f) ?: Chip)
                     .combinedClickable(
                         onClick = tap,
@@ -333,9 +342,28 @@ fun Badges(badges: List<JSONObject>, ctx: CardContext) {
                         onDoubleClick = b.optJSONObject("double_tap_action")?.let { ctx.runner(doubleTapAct(b, e?.id), e?.id) },
                     )
                     .padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+            ) {
+                if (picture != null) Image(picture, null, Modifier.size(20.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                if (showIcon) Icon(entityIcon(e!!), null, tint = color ?: entityAccent(e), modifier = Modifier.size(18.dp))
+                if (text.isNotEmpty()) Text(text, color = Color.White, fontSize = 13.sp, maxLines = 1)
+            }
         }
     }
+}
+
+/** A new-style entity badge's text: `name` (when show_name) then each `state_content` part (state, last_changed, last_updated, or an attribute). */
+private fun badgeText(b: JSONObject, e: Entity): String {
+    val name = (b.optString("name").ifEmpty { e.name }).takeIf { b.optBoolean("show_name", false) }
+    val parts = if (!b.optBoolean("show_state", true)) emptyList() else stateContentKeys(b).map { k ->
+        when (k) {
+            "state" -> stateText(e)
+            "name" -> e.name
+            // Entity keeps only last_changed, so last_updated shows the same time.
+            "last_changed", "last_updated" -> ago(e.lastChanged)
+            else -> e.attributes.opt(k)?.toString().orEmpty()
+        }
+    }
+    return (listOfNotNull(name) + parts).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 private fun isTemplateBadge(b: JSONObject) = b.optString("type") == "custom:mushroom-template-badge"
