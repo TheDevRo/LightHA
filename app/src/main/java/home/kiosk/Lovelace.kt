@@ -132,14 +132,20 @@ fun sectionsOf(config: JSONObject, viewIndex: Int = 0): List<List<JSONObject>> {
 fun badgesOf(config: JSONObject, viewIndex: Int = 0): List<JSONObject> =
     config.optJSONArray("views")?.optJSONObject(viewIndex)?.optJSONArray("badges")?.objects().orEmpty()
 
-/** A card's `entity` and `entities` (strings or {entity: ...} rows) as row configs, in order. */
-fun entityRows(card: JSONObject): List<JSONObject> {
+/** Entities-card row types that have no entity of their own (or a different look); drawn when Settings → Draw special rows is on. */
+val SPECIAL_ROWS = setOf("divider", "section", "weblink", "button", "buttons", "attribute", "call-service", "perform-action", "conditional", "simple-entity")
+
+/**
+ * A card's `entity` and `entities` (strings or {entity: ...} rows) as row configs, in order.
+ * With [special], rows of the [SPECIAL_ROWS] types stay even without an `entity`.
+ */
+fun entityRows(card: JSONObject, special: Boolean = false): List<JSONObject> {
     val rows = mutableListOf<JSONObject>()
     card.text("entity").takeIf { it.isNotEmpty() }?.let { rows += JSONObject().put("entity", it) }
     card.optJSONArray("entities")?.let { arr ->
         (0 until arr.length()).forEach { i ->
             val row = arr.optJSONObject(i) ?: arr.optString(i).takeIf { it.isNotEmpty() && it != "null" }?.let { JSONObject().put("entity", it) }
-            if (row != null && row.text("entity").isNotEmpty()) rows += row
+            if (row != null && (row.text("entity").isNotEmpty() || (special && row.text("type") in SPECIAL_ROWS))) rows += row
         }
     }
     return rows
@@ -190,15 +196,15 @@ fun popupTitle(card: JSONObject) = card.optString("name").ifEmpty {
     card.optString("hash").removePrefix("#").removePrefix("pop-up-").replace('-', ' ').replaceFirstChar { it.uppercase() }
 }
 
-/** HA card `visibility` conditions. Screen/user/location conditions count as met. */
+/** HA card `visibility` conditions. Screen/user/time/location ones count as met unless [ruleEnv] is set (see Rules.kt). */
 fun visible(card: JSONObject, states: Map<String, Entity>): Boolean =
     conditionsMet(card.optJSONArray("visibility"), card.optString("entity"), states)
 
 /** A list of HA conditions (visibility, conditional card, entity-filter); null or empty = met. */
-fun conditionsMet(conds: JSONArray?, defaultEntity: String, states: Map<String, Entity>): Boolean =
-    conds?.objects()?.all { met(it, defaultEntity, states) } ?: true
+fun conditionsMet(conds: JSONArray?, defaultEntity: String, states: Map<String, Entity>, env: RuleEnv? = ruleEnv): Boolean =
+    conds?.objects()?.all { met(it, defaultEntity, states, env) } ?: true
 
-private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity>): Boolean {
+private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity>, env: RuleEnv?): Boolean {
     val state = states[c.optString("entity").ifEmpty { c.optString("entity_id") }.ifEmpty { defaultEntity }]?.state
     fun matches(x: Any?) = if (x is JSONArray) (0 until x.length()).any { x.optString(it) == state } else x?.toString() == state
     val subs = c.optJSONArray("conditions")?.objects().orEmpty()
@@ -214,9 +220,10 @@ private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity
             val v = state?.toDoubleOrNull() ?: return false
             (!c.has("above") || v > c.getDouble("above")) && (!c.has("below") || v < c.getDouble("below"))
         }
-        "and" -> subs.all { met(it, defaultEntity, states) }
-        "or" -> subs.any { met(it, defaultEntity, states) }
-        "not" -> subs.none { met(it, defaultEntity, states) }
+        "and" -> subs.all { met(it, defaultEntity, states, env) }
+        "or" -> subs.any { met(it, defaultEntity, states, env) }
+        "not" -> subs.none { met(it, defaultEntity, states, env) }
+        "screen", "user", "time", "location" -> env == null || ruleMet(kind, c, env)
         else -> true
     }
 }
@@ -226,6 +233,9 @@ sealed interface Act {
     data class Popup(val hash: String) : Act
     data class View(val path: String) : Act
     data object None : Act
+    /** Opens LightHA's own Assist. */
+    data object Assist : Act
+    data class Url(val url: String) : Act
     data object MoreInfo : Act
     data class Confirm(val text: String, val then: Act) : Act
     /** No tap_action (or more-info): the kiosk's own default for the entity kind. */
@@ -271,6 +281,8 @@ private fun parseBareAct(t: JSONObject, entityId: String?): Act {
             Act.Service(svc.substringBefore('.'), svc.substringAfter('.'), emptyList(), data)
         }
         "none" -> Act.None
+        "assist" -> Act.Assist
+        "url" -> t.text("url_path").takeIf { it.isNotBlank() }?.let { Act.Url(it.trim()) } ?: Act.None
         "more-info" -> Act.MoreInfo
         else -> Act.Default
     }

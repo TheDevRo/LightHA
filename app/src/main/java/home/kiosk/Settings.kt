@@ -175,6 +175,17 @@ class Settings(private val prefs: SharedPreferences) {
     var themePalette by int("theme_palette", 0)
     /** Accent colour: an index into [ACCENTS]; 0 = the original amber. */
     var themeAccent by int("theme_accent", 0)
+    /** Colours from the Home Assistant theme [haThemeName] (empty = HA's default theme) instead of the palette above. */
+    var useHaTheme by bool("use_ha_theme", false)
+    var haThemeName by string("ha_theme_name", "")
+    /** Assist and link (`url`) tap actions on dashboard cards. */
+    var extraActions by bool("extra_actions", true)
+    /** Stack-in-card, mushroom title/chips, apexcharts and bubble-card button/separator cards. */
+    var extraCards by bool("extra_cards", true)
+    /** Visibility conditions on screen size, user, time and location. Off = they count as met. */
+    var visibilityRules by bool("visibility_rules", true)
+    /** Divider, section, weblink, button, attribute… rows in entities cards, and card headers/footers. */
+    var specialRows by bool("special_rows", true)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
     /** Follow HA view layouts: panel, sidebar, section column_span/max_columns, card rows. Off = the tablet's own grid. */
