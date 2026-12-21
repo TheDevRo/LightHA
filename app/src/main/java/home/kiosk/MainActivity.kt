@@ -101,6 +101,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
+import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -314,8 +315,9 @@ class MainActivity : ComponentActivity() {
                 if (on) {
                     val smoother = BrightnessSmoother()
                     while (true) {
-                        lux?.let { autoLevel = smoother.next(luxToBrightness(it, settings.autoBrightnessMin, settings.autoBrightnessMax), SystemClock.elapsedRealtime()) }
-                        applyWindow()
+                        val next = lux?.let { smoother.next(luxToBrightness(it, settings.autoBrightnessMin, settings.autoBrightnessMax), SystemClock.elapsedRealtime()) }
+                        // Only on a visible change: applyWindow also re-hides the system bars, which would fight a swipe.
+                        if (next != null && abs(next - (autoLevel ?: -1f)) >= 0.005f) { autoLevel = next; applyWindow() }
                         delay(1000)
                     }
                 }
