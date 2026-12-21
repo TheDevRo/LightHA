@@ -77,6 +77,19 @@ class Settings(private val prefs: SharedPreferences) {
      * capture). Keeps the mic closed across restarts until a wake word or the Assist button is chosen again.
      */
     var micBroken by bool("mic_broken", false)
+    /** The Developer page row in Settings (logs, recordings, mic tests). */
+    var showDeveloper by bool("show_developer", false)
+    /** Save the audio sent to HA for the last [recordingsKept] commands; see [Recordings]. */
+    var keepRecordings by bool("keep_recordings", false)
+    var recordingsKept by int("recordings_kept", 5)
+    /** Mic gain in tenths, 10..40 (10 = off); see [boost]. */
+    var micBoost by int("mic_boost", 10)
+    /** Which audio source the mic uses: 0 voice recognition (as always), 1 raw, 2 voice call; see [openVoiceMic]. */
+    var micMode by int("mic_mode", 0)
+    /** Android's echo canceller, noise suppressor and automatic gain control on the mic, where the tablet has them. */
+    var micEcho by bool("mic_echo", false)
+    var micNoise by bool("mic_noise", false)
+    var micAutoVolume by bool("mic_auto_volume", false)
     /** Decode spoken replies as they stream in; off = MediaPlayer, which waits seconds before it starts. */
     var streamReplies by bool("stream_replies", true)
     /** 1 low, 0 medium, -1 high; see [wakeCutoff]. */

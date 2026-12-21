@@ -5,12 +5,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
@@ -47,7 +46,7 @@ fun listenGate(
 }
 
 /** The settings [listenGate] and the listener read, in one value so a change restarts the listener once. */
-data class WakePrefs(val word: String, val sensitivity: Int, val paused: Boolean, val micBroken: Boolean, val stopWord: Boolean, val wakeInterrupts: Boolean)
+data class WakePrefs(val word: String, val sensitivity: Int, val paused: Boolean, val micBroken: Boolean, val stopWord: Boolean, val wakeInterrupts: Boolean, val mic: MicPrefs)
 
 /** ESPHome's "stop" model in assets/wakeword; not a selectable wake word, only the stop word's engine. */
 const val STOP_MODEL = "stop"
@@ -56,6 +55,13 @@ const val STOP_MODEL = "stop"
 val wakeListening = MutableStateFlow(false)
 /** Why the wake word stopped on its own (null = fine). Shown in Settings. */
 val wakeError = MutableStateFlow<String?>(null)
+
+/** Live meters for the Developer page's Microphone tab; only fed while [metering]. */
+val micLevel = MutableStateFlow(0f)
+val wakeScore = MutableStateFlow(0f)
+/** The cutoff [wakeScore] must pass to wake. */
+val wakeThreshold = MutableStateFlow(0.5f)
+@Volatile var metering = false
 
 /** A model's manifest (the ESPHome micro-wake-word-models JSON next to the .tflite). */
 data class WakeModel(val id: String, val cutoff: Float, val stepMs: Int, val window: Int) {
@@ -107,7 +113,7 @@ class MicroWakeWord(model: ByteBuffer, stepMs: Int, cutoff: Float, window: Int) 
  * the same mic (one AudioRecord, each chunk goes to both engines): a stop is [onStop] on the main thread and it keeps listening.
  */
 class WakeWordListener(
-    private val context: Context, private val onMicBroken: () -> Unit,
+    private val context: Context, private val settings: Settings, private val onMicBroken: () -> Unit,
     /** True while HA's wake word check is on: only then is the last 1.5 s of audio kept, so otherwise it costs nothing. */
     private val keepPreRoll: () -> Boolean = { false },
     private val onStop: () -> Unit = {},
@@ -116,7 +122,7 @@ class WakeWordListener(
     @Volatile private var running = false
     private var thread: Thread? = null
 
-    private data class Config(val id: String, val sensitivity: Int, val wake: Boolean, val stop: Boolean)
+    private data class Config(val id: String, val sensitivity: Int, val wake: Boolean, val stop: Boolean, val mic: MicPrefs)
     private var config: Config? = null
 
     /**
@@ -124,7 +130,7 @@ class WakeWordListener(
      * [wake]: listen for the wake word [id]; [stop]: listen for the stop word.
      */
     fun start(id: String, sensitivity: Int, wake: Boolean = true, stop: Boolean = false) {
-        val c = Config(id, sensitivity, wake && id.isNotEmpty(), stop)
+        val c = Config(id, sensitivity, wake && id.isNotEmpty(), stop, settings.micPrefs()) // a changed mic setting restarts it
         if (thread?.isAlive == true && config == c) return
         stop()
         config = c
@@ -173,26 +179,34 @@ class WakeWordListener(
             if (c.stop) stopEngine = engine(STOP_MODEL, 0).first
             val ring = PcmRing(WAKE_PRE_ROLL_BYTES)
             val size = maxOf(AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200)
-            mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
-            val m = mic!!
-            if (m.state != AudioRecord.STATE_INITIALIZED) { wakeError.value = "Microphone unavailable, retrying."; return Outcome.RETRY }
+            mic = openVoiceMic(settings, context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager, size)
+            val m = mic ?: run { wakeError.value = "Microphone unavailable, retrying."; return Outcome.RETRY }
             m.startRecording()
             if (m.recordingState != AudioRecord.RECORDSTATE_RECORDING) { wakeError.value = "Microphone busy, retrying."; return Outcome.RETRY }
             wakeError.value = null
             wakeListening.value = c.wake
+            wakeThreshold.value = cutoff
+            AppLog.i(TAG, "mic open: ${m.describe(settings)}")
             val chunk = ShortArray(160) // 10 ms
             var lastStop = 0L
+            var lastMeter = 0L
             while (running) {
                 val n = m.read(chunk, 0, chunk.size)
                 // Some ROMs (LineageOS 14.1 on the Fire HD6) crash Android's audio service on any capture. Don't retry:
                 // every new AudioRecord crashes it again.
-                if (n < 0) { Log.w(TAG, "mic read error $n"); Handler(Looper.getMainLooper()).post(onMicBroken); return Outcome.DONE }
+                if (n < 0) { AppLog.w(TAG, "mic read error $n"); Handler(Looper.getMainLooper()).post(onMicBroken); return Outcome.DONE }
                 if (n > 0) {
+                    boost(chunk, n, c.mic.boost)
+                    if (metering && SystemClock.elapsedRealtime() - lastMeter >= 100) {
+                        lastMeter = SystemClock.elapsedRealtime()
+                        micLevel.value = loudness(chunk.toLeBytes(n), 2 * n)
+                        wakeScore.value = wakeEngine?.probability() ?: 0f
+                    }
                     val samples = if (n == chunk.size) chunk else chunk.copyOf(n)
                     // Stop first: it keeps the mic, so it can't be cut short by a wake word in the same chunk.
                     // A second detection within a second is the same word.
                     if (stopEngine?.process(samples) == true && SystemClock.elapsedRealtime() - lastStop > 1_000) {
-                        Log.i(TAG, "heard stop")
+                        AppLog.i(TAG, "heard stop")
                         lastStop = SystemClock.elapsedRealtime()
                         Handler(Looper.getMainLooper()).post(onStop)
                     }
@@ -201,29 +215,31 @@ class WakeWordListener(
                     val keep = keepPreRoll()
                     if (keep) ring.write(ByteBuffer.allocate(2 * n).order(ByteOrder.LITTLE_ENDIAN).apply { asShortBuffer().put(chunk, 0, n) }.array()) else ring.clear()
                     if (engine.process(samples)) {
-                        Log.i(TAG, "heard ${c.id}")
                         running = false
                         val pre = if (keep) ring.snapshot() else null
                         val probability = engine.probability()
-                        m.release(); mic = null // free the mic before Assist opens it
+                        AppLog.i(TAG, "heard ${c.id} ${"%.2f".format(probability)} ≥ ${"%.2f".format(cutoff)}")
+                        m.freeMic(); mic = null // free the mic before Assist opens it
                         Handler(Looper.getMainLooper()).post { onWake(pre, probability, cutoff) }
                     }
                 }
             }
             return Outcome.DONE
         } catch (e: UnsatisfiedLinkError) { // a broken native lib must not take the app down, and won't fix itself
-            Log.w(TAG, "wake word stopped: $e")
+            AppLog.w(TAG, "wake word stopped: $e")
             wakeError.value = "Wake word engine failed to load."
             return Outcome.DONE
         } catch (e: Exception) {
-            Log.w(TAG, "wake word error, retrying: $e")
+            AppLog.w(TAG, "wake word error, retrying: $e")
             wakeError.value = "Wake word error, retrying: ${e.message}"
             return Outcome.RETRY
         } finally {
-            mic?.release()
+            mic?.freeMic()
             wakeEngine?.close()
             stopEngine?.close()
             wakeListening.value = false
+            micLevel.value = 0f
+            wakeScore.value = 0f
         }
     }
 
