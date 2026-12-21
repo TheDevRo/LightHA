@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
@@ -175,6 +176,11 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     listOfNotNull("Home screen".takeIf { homeApp }, "Sensors on".takeIf { settings.reportSensors }, "PIN on".takeIf { settings.pin.isNotEmpty() })
                         .joinToString(" · ").ifEmpty { "Home screen, sensors, editing, PIN" },
                 ) { page = PAGE_TABLET }
+                if (settings.showDeveloper) PageRow(
+                    Icons.Rounded.Code, PAGE_DEVELOPER,
+                    listOfNotNull("Recordings on".takeIf { settings.keepRecordings }, "Mic boost ${micBoostLabel(settings.micBoost)}".takeIf { settings.micBoost != 10 })
+                        .joinToString(" · ").ifEmpty { "Logs and mic tests" },
+                ) { page = PAGE_DEVELOPER }
                 PageRow(Icons.Rounded.Info, PAGE_ABOUT, "LightHA ${BuildConfig.VERSION_NAME}") { page = PAGE_ABOUT }
             }
 
@@ -785,9 +791,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 if (settingPin) PinDialog(title = "Choose a PIN", onDismiss = { settingPin = false }) { settings.pin = it; settingPin = false; true }
             }
 
+            if (page == PAGE_DEVELOPER) DeveloperPage(settings)
+
             if (page == PAGE_ABOUT) Group("") {
                 Text("LightHA ${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 15.sp)
                 Text("github.com/TheDevRo/LightHA", color = TextDim, fontSize = 13.sp)
+                Toggle("Show Developer page", settings.showDeveloper) { settings.showDeveloper = it }
+                Text("Logs, recordings of recent voice commands, and microphone tests.", color = TextDim, fontSize = 13.sp)
             }
         }
         }
@@ -801,6 +811,7 @@ private const val PAGE_SCREEN = "Screen"
 private const val PAGE_VOICE = "Voice"
 private const val PAGE_INTERCOM = "Intercom"
 private const val PAGE_TABLET = "This tablet"
+private const val PAGE_DEVELOPER = "Developer"
 private const val PAGE_ABOUT = "About"
 
 private fun statusText(status: Status, haVersion: String?, settings: Settings) = when (status) {
@@ -847,7 +858,7 @@ fun PinDialog(title: String, onDismiss: () -> Unit, onPin: (String) -> Boolean) 
 }
 
 @Composable
-private fun Group(title: String, content: @Composable () -> Unit) {
+fun Group(title: String, content: @Composable () -> Unit) {
     Spacer(Modifier.height(if (title.isEmpty()) 8.dp else 24.dp))
     if (title.isNotEmpty()) {
         Text(title.uppercase(), color = TextDim, fontSize = 12.sp, letterSpacing = 1.5.sp)
@@ -859,7 +870,7 @@ private fun Group(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) {
+fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { set(!on) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Switch(on, set, colors = SwitchDefaults.colors(checkedTrackColor = Amber, checkedThumbColor = CardBg, uncheckedTrackColor = Chip, uncheckedBorderColor = Chip))
@@ -938,7 +949,7 @@ private fun AssistantCustomize(settings: Settings) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Choices(options: List<Pair<Int, String>>, selected: Int, pick: (Int) -> Unit) {
+fun Choices(options: List<Pair<Int, String>>, selected: Int, pick: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (value, label) ->
             val on = value == selected
