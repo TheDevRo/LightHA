@@ -170,11 +170,11 @@ class Settings(private val prefs: SharedPreferences) {
     /** Accent colour: an index into [ACCENTS]; 0 = the original amber. */
     var themeAccent by int("theme_accent", 0)
     /** Tighter gaps between dashboard sections and cards. */
+    var dashCompact by bool("dash_compact", false)
     /** Follow HA view layouts: panel, sidebar, section column_span/max_columns, card rows. Off = the tablet's own grid. */
     var followHaLayout by bool("follow_ha_layout", false)
     /** New-style badge options: icon, entity picture, state_content. */
     var detailedBadges by bool("detailed_badges", true)
-    var dashCompact by bool("dash_compact", false)
     /** Empty = no PIN. */
     var pin by string("pin", "")
     private var hidden by string("hidden_views", "")
