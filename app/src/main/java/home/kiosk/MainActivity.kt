@@ -74,6 +74,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -703,6 +705,16 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     val views = cfg?.let(::viewsOf).orEmpty()
     // Tabs: every non-subview view this HA user may see and the tablet hasn't switched off. Shown by default.
     val user by ha.user.collectAsStateWithLifecycle()
+    // HA themes (Settings → Appearance) and the screen/user/time/location rules' environment (Settings → Dashboard).
+    LaunchedEffect(status) {
+        if (status == Status.CONNECTED) runCatching { ha.request("frontend/get_themes") as JSONObject }.onSuccess { loadHaThemes(it) }
+    }
+    LaunchedEffect(settings.useHaTheme, settings.haThemeName, haThemes, haDefaultTheme) { refreshHaColors(settings) }
+    var clock by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(settings.visibilityRules) { while (settings.visibilityRules) { clock = System.currentTimeMillis(); delay(30_000) } }
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val where = userLocation(user?.id, states)
+    SideEffect { ruleEnv = if (settings.visibilityRules) ruleEnvAt(clock, widthDp, user?.id, where) else null }
     val tabs = views.indices.filter {
         !views[it].optBoolean("subview") && viewVisible(views[it], user?.id) && !settings.isViewHidden(dashboard, viewKey(views[it], it))
     }
@@ -784,7 +796,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     BackHandler(enabled = subview != null) { subview = null }
 
     val call = Call { domain, service, ids, data -> ha.callService(domain, service, ids, data) }
-    val ctx = CardContext(states, call, { e, s -> confirmLock = e to s }, { popup = it }, { moreInfo = it }, { text, run -> confirmAct = text to run }, ::openView, editing)
+    val ctx = CardContext(states, call, { e, s -> confirmLock = e to s }, { popup = it }, { moreInfo = it }, { text, run -> confirmAct = text to run }, ::openView, { voice.start(settings.voicePipeline) }, { openUrl(activity, it, settings.haUrl) }, editing)
     val editsFor = { view: Int, section: Int ->
         if (!editing) null else SectionEdits(
             move = { i, d -> draft = Edits.move(draft!!, view, section, i, d) },
