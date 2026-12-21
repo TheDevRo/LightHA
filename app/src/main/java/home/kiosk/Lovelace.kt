@@ -296,6 +296,48 @@ fun packRows(cards: List<JSONObject>): List<List<JSONObject>> {
     return rows
 }
 
+// ---- HA view layouts (applied only when Settings.followHaLayout is on) ----
+
+enum class ViewKind { MASONRY, SECTIONS, PANEL, SIDEBAR }
+
+fun viewKind(view: JSONObject?) = when (view?.optString("type")) {
+    "panel" -> ViewKind.PANEL
+    "sidebar" -> ViewKind.SIDEBAR
+    "sections" -> ViewKind.SECTIONS
+    else -> if (view?.has("sections") == true) ViewKind.SECTIONS else ViewKind.MASONRY
+}
+
+/** Sidebar view: cards with `view_layout.position: sidebar` vs the rest (main), order kept. */
+fun sidebarSplit(cards: List<JSONObject>): Pair<List<JSONObject>, List<JSONObject>> =
+    cards.partition { it.optJSONObject("view_layout")?.optString("position") != "sidebar" }
+
+/** Narrow screens stack main then sidebar. */
+fun sidebarStacked(widthDp: Int) = widthDp < 600
+
+/** Sections-grid columns: the user's 1..4 (else as many 300dp as fit), capped by the view's `max_columns` (<=0 = no cap). */
+fun gridColumns(widthDp: Int, userColumns: Int, maxColumns: Int): Int {
+    val n = if (userColumns in 1..4) userColumns else (widthDp / 300).coerceAtLeast(1)
+    return if (maxColumns > 0) minOf(n, maxColumns) else n
+}
+
+/** A section's `column_span`, at least 1. */
+fun columnSpan(section: JSONObject) = section.optInt("column_span", 1).coerceAtLeast(1)
+
+/** `grid_options.rows` as a minimum height in dp (HA: 56dp rows, 8dp gaps); null for "auto"/absent. */
+fun minHeightDp(card: JSONObject): Int? =
+    (card.optJSONObject("grid_options")?.opt("rows") as? Number)?.toInt()?.takeIf { it > 0 }?.let { it * 56 + (it - 1) * 8 }
+
+/** Sections of a view with their `column_span`s, parallel to [sectionsOf]. */
+fun sectionSpans(config: JSONObject, viewIndex: Int = 0): List<Int> =
+    config.optJSONArray("views")?.optJSONObject(viewIndex)?.optJSONArray("sections")?.objects()?.map(::columnSpan).orEmpty()
+
+/** Entity-badge `state_content` (string or list) as keys; default is just "state". */
+fun stateContentKeys(badge: JSONObject): List<String> = when (val c = badge.opt("state_content")) {
+    is String -> listOf(c)
+    is JSONArray -> (0 until c.length()).map { c.optString(it) }
+    else -> listOf("state")
+}
+
 /** Tablet-editor operations. Each returns an edited copy; the input is never mutated. */
 object Edits {
     private fun cardsArray(config: JSONObject, view: Int, section: Int): JSONArray {

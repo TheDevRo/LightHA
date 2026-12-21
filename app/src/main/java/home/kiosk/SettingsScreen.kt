@@ -727,6 +727,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Text("Columns", color = Color.White, fontSize = 15.sp)
                 Choices(listOf(0 to "Auto", 1 to "1", 2 to "2", 3 to "3", 4 to "4"), settings.dashColumns) { settings.dashColumns = it }
                 Toggle("Compact spacing", settings.dashCompact) { settings.dashCompact = it }
+                Toggle("Follow HA layout (panel, sidebar, section sizes)", settings.followHaLayout) { settings.followHaLayout = it }
+                Toggle("Detailed badges", settings.detailedBadges) { settings.detailedBadges = it }
+                Text(
+                    "Follow HA layout uses each view's panel, sidebar, max columns, section width and card height. Off keeps the columns above. " +
+                        "Detailed badges show badge icons, pictures and state_content.",
+                    color = TextDim, fontSize = 13.sp,
+                )
                 Text(
                     "Auto fits as many columns as the screen has room for. A set number stretches each dashboard section to fill its share " +
                         "of the width. Only changes this tablet; the dashboard in Home Assistant stays the same.",
