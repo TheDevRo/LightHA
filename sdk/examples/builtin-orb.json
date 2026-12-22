@@ -1,0 +1,174 @@
+{
+  "format": "lightha-character",
+  "version": 1,
+  "name": "Built-in Orb",
+  "author": "LightHA",
+  "description": "The app's built-in Orb rebuilt as an SDK file: same canvas, glow, core gradient, face and per-state motion, in the default look (rings as before, normal glow). Approximations: the app rebuilds a 24-point wobbling outline every frame, which the format cannot do, so the core is a circle whose size follows the state and whose wobble is a pair of opposite scaleX/scaleY waves; the glow is four stacked translucent circles instead of one radial gradient; the speaking mouth opening is a bind times a small wave instead of one formula; blinking is a smooth dip instead of an instant snap. Palette: 'core' is the accent (the app uses its theme accent), 'coreEdge' is its translucent outer end. Start from this file to make a character that moves like the built-ins.",
+  "license": "CC0-1.0",
+  "canvas": { "width": 120, "height": 140 },
+  "palette": {
+    "core": "#FFB74D",
+    "coreEdge": "#FFB74D8C",
+    "ink": "#14110C",
+    "alert": "#E57373",
+    "alertEdge": "#E573738C"
+  },
+  "layers": [
+    {
+      "id": "orb",
+      "type": "group",
+      "pivot": [60, 80],
+      "children": [
+        {
+          "id": "halo",
+          "type": "group",
+          "pivot": [60, 80],
+          "children": [
+            { "id": "halo1", "type": "circle", "cx": 60, "cy": 80, "r": 52, "fill": "@core", "opacity": 0.12 },
+            { "id": "halo2", "type": "circle", "cx": 60, "cy": 80, "r": 39, "fill": "@core", "opacity": 0.12 },
+            { "id": "halo3", "type": "circle", "cx": 60, "cy": 80, "r": 26, "fill": "@core", "opacity": 0.12 },
+            { "id": "halo4", "type": "circle", "cx": 60, "cy": 80, "r": 13, "fill": "@core", "opacity": 0.12 }
+          ]
+        },
+        { "id": "ringA", "type": "circle", "cx": 60, "cy": 80, "r": 34, "stroke": "@core", "strokeWidth": 2, "visible": false },
+        { "id": "ringB", "type": "circle", "cx": 60, "cy": 80, "r": 34, "stroke": "@core", "strokeWidth": 2, "visible": false },
+        {
+          "id": "core",
+          "type": "group",
+          "pivot": [60, 80],
+          "children": [
+            {
+              "id": "body", "type": "circle", "cx": 60, "cy": 80, "r": 34,
+              "fill": { "radial": [51.84, 67.76, 54.4], "stops": [[0, "#ffffffe6"], [0.25, "@core"], [1, "@coreEdge"]] }
+            },
+            {
+              "id": "bodyErr", "type": "circle", "cx": 60, "cy": 80, "r": 34, "visible": false,
+              "fill": { "radial": [51.84, 67.76, 54.4], "stops": [[0, "#ffffffe6"], [0.25, "@alert"], [1, "@alertEdge"]] }
+            }
+          ]
+        },
+        {
+          "id": "face",
+          "type": "group",
+          "children": [
+            {
+              "id": "eyes",
+              "type": "group",
+              "children": [
+                { "id": "eyeL", "type": "ellipse", "cx": 48, "cy": 76, "rx": 5, "ry": 7, "fill": "@ink" },
+                { "id": "eyeR", "type": "ellipse", "cx": 72, "cy": 76, "rx": 5, "ry": 7, "fill": "@ink" }
+              ]
+            },
+            { "id": "mouthSmile", "type": "path", "d": "M53 93 Q60 97 67 93", "stroke": "@ink", "strokeWidth": 2, "lineCap": "round" },
+            { "id": "mouthOpen", "type": "path", "d": "M52 93 Q60 94.6 68 93 Q60 93.5 52 93 Z", "pivot": [60, 93], "fill": "@ink", "stroke": "@ink", "strokeWidth": 2, "lineCap": "round", "visible": false },
+            { "id": "mouthErr", "type": "path", "d": "M52 96 Q60 89 68 96", "stroke": "@ink", "strokeWidth": 2, "lineCap": "round", "visible": false }
+          ]
+        },
+        { "id": "dot0", "type": "circle", "cx": 60, "cy": 74, "r": 3.5, "fill": "@core", "visible": false },
+        { "id": "dot1", "type": "circle", "cx": 60, "cy": 74, "r": 3.5, "fill": "@core", "visible": false },
+        { "id": "dot2", "type": "circle", "cx": 60, "cy": 74, "r": 3.5, "fill": "@core", "visible": false }
+      ]
+    }
+  ],
+  "states": {
+    "idle": {
+      "waves": [
+        { "layer": "halo", "prop": "scale", "period": 3.4907, "amp": 0.0577 },
+        { "layer": "core", "prop": "scale", "period": 3.4907, "offset": 0.9706, "amp": 0.0441 },
+        { "layer": "core", "prop": "scaleX", "period": 5.236, "amp": 0.025 },
+        { "layer": "core", "prop": "scaleY", "period": 5.236, "phase": 0.5, "amp": 0.025 },
+        { "layer": "eyeL", "prop": "ry", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 7, "amp": -5.5 },
+        { "layer": "eyeR", "prop": "ry", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 7, "amp": -5.5 }
+      ]
+    },
+    "listening": {
+      "set": { "ringA": { "visible": true }, "ringB": { "visible": true }, "mouthSmile": { "visible": false }, "mouthOpen": { "visible": true, "scaleX": 0.625 } },
+      "waves": [
+        { "layer": "core", "prop": "scaleX", "period": 2.0944, "amp": 0.04 },
+        { "layer": "core", "prop": "scaleY", "period": 2.0944, "phase": 0.5, "amp": 0.04 },
+        { "layer": "core", "prop": "scaleX", "period": 2.0944, "amp": 0.14, "by": "level" },
+        { "layer": "core", "prop": "scaleY", "period": 2.0944, "phase": 0.5, "amp": 0.14, "by": "level" },
+        { "layer": "ringA", "prop": "scale", "shape": "saw", "period": 1.1111, "offset": 1.35, "amp": 0.35 },
+        { "layer": "ringA", "prop": "opacity", "shape": "saw", "period": 1.1111, "offset": 0.5, "amp": -0.5 },
+        { "layer": "ringB", "prop": "scale", "shape": "saw", "period": 1.1111, "phase": 0.5, "offset": 1.35, "amp": 0.35 },
+        { "layer": "ringB", "prop": "opacity", "shape": "saw", "period": 1.1111, "phase": 0.5, "offset": 0.5, "amp": -0.5 }
+      ],
+      "bind": [
+        { "layer": "halo", "prop": "scale", "input": "level", "from": [0, 1], "to": [1, 1.269] },
+        { "layer": "core", "prop": "scale", "input": "level", "from": [0, 1], "to": [1, 1.176] },
+        { "layer": "ringA", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.25, 0.85] },
+        { "layer": "ringB", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.25, 0.85] },
+        { "layer": "eyeL", "prop": "ry", "input": "level", "from": [0, 1], "to": [7, 9] },
+        { "layer": "eyeR", "prop": "ry", "input": "level", "from": [0, 1], "to": [7, 9] },
+        { "layer": "mouthOpen", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [1, 4] }
+      ]
+    },
+    "thinking": {
+      "set": {
+        "core": { "scale": 0.941 },
+        "eyeL": { "y": -4, "ry": 4 },
+        "eyeR": { "y": -4, "ry": 4 },
+        "dot0": { "visible": true },
+        "dot1": { "visible": true },
+        "dot2": { "visible": true }
+      },
+      "waves": [
+        { "layer": "halo", "prop": "scale", "period": 3.4907, "amp": 0.0577 },
+        { "layer": "core", "prop": "scaleX", "period": 1.2566, "amp": 0.06 },
+        { "layer": "core", "prop": "scaleY", "period": 1.2566, "phase": 0.5, "amp": 0.06 },
+        { "layer": "eyes", "prop": "x", "period": 3.1416, "amp": 7 },
+        { "layer": "mouthSmile", "prop": "x", "period": 3.1416, "amp": 2 },
+        { "layer": "dot0", "prop": "x", "period": 2.0944, "phase": 0.25, "amp": 46 },
+        { "layer": "dot0", "prop": "y", "period": 2.0944, "amp": 22 },
+        { "layer": "dot1", "prop": "x", "period": 2.0944, "phase": 0.5833, "amp": 46 },
+        { "layer": "dot1", "prop": "y", "period": 2.0944, "phase": 0.3333, "amp": 22 },
+        { "layer": "dot2", "prop": "x", "period": 2.0944, "phase": 0.9167, "amp": 46 },
+        { "layer": "dot2", "prop": "y", "period": 2.0944, "phase": 0.6667, "amp": 22 }
+      ]
+    },
+    "speaking": {
+      "set": { "ringA": { "visible": true }, "ringB": { "visible": true }, "mouthSmile": { "visible": false }, "mouthOpen": { "visible": true } },
+      "waves": [
+        { "layer": "core", "prop": "scaleX", "period": 1.5708, "amp": 0.05 },
+        { "layer": "core", "prop": "scaleY", "period": 1.5708, "phase": 0.5, "amp": 0.05 },
+        { "layer": "core", "prop": "scaleX", "period": 1.5708, "amp": 0.16, "by": "level" },
+        { "layer": "core", "prop": "scaleY", "period": 1.5708, "phase": 0.5, "amp": 0.16, "by": "level" },
+        { "layer": "ringA", "prop": "scale", "shape": "saw", "period": 0.8333, "offset": 1.35, "amp": 0.35 },
+        { "layer": "ringA", "prop": "opacity", "shape": "saw", "period": 0.8333, "offset": 0.5, "amp": -0.5 },
+        { "layer": "ringB", "prop": "scale", "shape": "saw", "period": 0.8333, "phase": 0.5, "offset": 1.35, "amp": 0.35 },
+        { "layer": "ringB", "prop": "opacity", "shape": "saw", "period": 0.8333, "phase": 0.5, "offset": 0.5, "amp": -0.5 },
+        { "layer": "eyeL", "prop": "ry", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 7, "amp": -5.5 },
+        { "layer": "eyeR", "prop": "ry", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 7, "amp": -5.5 },
+        { "layer": "mouthOpen", "prop": "scaleY", "shape": "triangle", "period": 0.2856, "offset": 1, "amp": 0.35, "by": "level" }
+      ],
+      "bind": [
+        { "layer": "halo", "prop": "scale", "input": "level", "from": [0, 1], "to": [1, 1.269] },
+        { "layer": "core", "prop": "scale", "input": "level", "from": [0, 1], "to": [1, 1.088] },
+        { "layer": "ringA", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.25, 0.85] },
+        { "layer": "ringB", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.25, 0.85] },
+        { "layer": "mouthOpen", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [1, 7.3] }
+      ]
+    },
+    "error": {
+      "set": {
+        "orb": { "y": 4 },
+        "core": { "scale": 0.853 },
+        "body": { "visible": false },
+        "bodyErr": { "visible": true },
+        "halo1": { "fill": "@alert" },
+        "halo2": { "fill": "@alert" },
+        "halo3": { "fill": "@alert" },
+        "halo4": { "fill": "@alert" },
+        "eyeL": { "y": 4, "rx": 7, "ry": 2.5 },
+        "eyeR": { "y": 4, "rx": 7, "ry": 2.5 },
+        "mouthSmile": { "visible": false },
+        "mouthErr": { "visible": true }
+      },
+      "waves": [
+        { "layer": "halo", "prop": "scale", "period": 3.4907, "amp": 0.0577 },
+        { "layer": "core", "prop": "scaleX", "period": 6.2832, "amp": 0.02 },
+        { "layer": "core", "prop": "scaleY", "period": 6.2832, "phase": 0.5, "amp": 0.02 }
+      ]
+    }
+  }
+}

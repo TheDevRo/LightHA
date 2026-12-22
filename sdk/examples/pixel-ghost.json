@@ -1,0 +1,121 @@
+{
+  "format": "lightha-character",
+  "version": 1,
+  "name": "Pixel Ghost",
+  "author": "LightHA",
+  "description": "A 16x16 pixel-art ghost. Two-frame idle, mouth opens with the voice level.",
+  "license": "CC0-1.0",
+  "canvas": { "width": 96, "height": 112 },
+  "palette": {
+    "body": "#e8eef7",
+    "face": "#1d2430",
+    "blush": "#f2a2b8",
+    "alert": "#eb5757"
+  },
+  "layers": [
+    { "id": "shadow", "type": "ellipse", "cx": 48, "cy": 106, "rx": 28, "ry": 4, "fill": "#00000040" },
+    {
+      "id": "float",
+      "type": "group",
+      "children": [
+        {
+          "id": "ghost",
+          "type": "pixels",
+          "y": 8,
+          "pixel": 6,
+          "colors": { "B": "@body", "K": "@face", "W": "#ffffff", "P": "@blush" },
+          "frames": [
+            [
+              ".....BBBBBB.....",
+              "...BBBBBBBBBB...",
+              "..BBBBBBBBBBBB..",
+              "..BBBBBBBBBBBB..",
+              ".BBBBBBBBBBBBBB.",
+              ".BBWKKBBBBWKKBB.",
+              ".BBKKKBBBBKKKBB.",
+              ".BBKKKBBBBKKKBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BPPBBBBBBBBPPB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BBB.BBBBBB.BBB.",
+              ".BB...BBBB...BB."
+            ],
+            [
+              ".....BBBBBB.....",
+              "...BBBBBBBBBB...",
+              "..BBBBBBBBBBBB..",
+              "..BBBBBBBBBBBB..",
+              ".BBBBBBBBBBBBBB.",
+              ".BBWKKBBBBWKKBB.",
+              ".BBKKKBBBBKKKBB.",
+              ".BBKKKBBBBKKKBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BPPBBBBBBBBPPB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BBBBBBBBBBBBBB.",
+              ".BB.BBBBBBBB.BB.",
+              "..B.BB....BB.B.."
+            ]
+          ]
+        },
+        {
+          "id": "mouth",
+          "type": "pixels",
+          "x": 42,
+          "y": 68,
+          "pixel": 6,
+          "visible": false,
+          "colors": { "K": "@face" },
+          "grid": ["KK", "KK"]
+        },
+        { "id": "alertMark", "type": "text", "text": "!", "x": 74, "y": 30, "size": 28, "weight": "bold", "fill": "@alert", "visible": false }
+      ]
+    }
+  ],
+  "states": {
+    "idle": {
+      "tracks": [
+        { "layer": "ghost", "prop": "frame", "keys": [[0, 0], [0.6, 1], [1.2, 0]], "loop": true },
+        { "layer": "float", "prop": "y", "keys": [[0, 0], [1.2, -3], [2.4, 0]], "loop": true }
+      ]
+    },
+    "listening": {
+      "tracks": [
+        { "layer": "ghost", "prop": "frame", "keys": [[0, 0], [0.3, 1], [0.6, 0]], "loop": true },
+        { "layer": "float", "prop": "y", "keys": [[0, 0], [0.6, -4], [1.2, 0]], "loop": true }
+      ],
+      "bind": [
+        { "layer": "ghost", "prop": "scale", "input": "level", "from": [0, 1], "to": [1, 1.1] }
+      ]
+    },
+    "thinking": {
+      "tracks": [
+        { "layer": "ghost", "prop": "frame", "keys": [[0, 0], [0.5, 1], [1, 0]], "loop": true },
+        { "layer": "ghost", "prop": "rotate", "keys": [[0, -5], [1.2, 5], [2.4, -5]], "loop": true },
+        { "layer": "ghost", "prop": "opacity", "keys": [[0, 1], [1, 0.65], [2, 1]], "loop": true }
+      ]
+    },
+    "speaking": {
+      "transition": 0.1,
+      "set": { "mouth": { "visible": true } },
+      "tracks": [
+        { "layer": "ghost", "prop": "frame", "keys": [[0, 0], [0.25, 1], [0.5, 0]], "loop": true }
+      ],
+      "bind": [
+        { "layer": "mouth", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [0.5, 3] },
+        { "layer": "ghost", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [1, 1.08] }
+      ]
+    },
+    "error": {
+      "tracks": [
+        { "layer": "ghost", "prop": "x", "keys": [[0, 0], [0.05, -3], [0.1, 3], [0.15, 0]], "loop": true, "ease": "linear" }
+      ],
+      "set": { "alertMark": { "visible": true } }
+    }
+  }
+}
