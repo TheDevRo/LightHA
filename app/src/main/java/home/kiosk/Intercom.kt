@@ -12,7 +12,6 @@ import android.media.AudioTrack
 import android.os.SystemClock
 import android.media.MediaRecorder
 import android.media.ToneGenerator
-import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -158,7 +157,7 @@ fun parsePairs(json: String): Map<String, Paired> = runCatching {
  */
 class Intercom(private val context: Context, scope: CoroutineScope, private val settings: Settings, private val busy: () -> Boolean, private val onRing: () -> Unit) {
     // A port already taken or a dropped network must never take the app down.
-    private val io = scope + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "stopped: $e") }
+    private val io = scope + Dispatchers.IO + CoroutineExceptionHandler { _, e -> AppLog.w(TAG, "stopped: $e") }
     private val _state = MutableStateFlow<CallState?>(null)
     /** null = no call on screen. */
     val state: StateFlow<CallState?> = _state
@@ -385,7 +384,7 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
         while (coroutineContext.isActive) {
             val b = JSONObject().put("lightha", "intercom").put("id", id).put("name", settings.intercomName).put("port", PORT).put("dnd", dnd())
                 .toString().toByteArray()
-            runCatching { udp.send(DatagramPacket(b, b.size, to, BEACON_PORT)) }.onFailure { Log.w(TAG, "beacon: $it") }
+            runCatching { udp.send(DatagramPacket(b, b.size, to, BEACON_PORT)) }.onFailure { AppLog.w(TAG, "beacon: $it") }
             delay(3_000)
         }
     }
@@ -414,7 +413,7 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
         val mine = IntercomCrypto.nonce()
         send(s, JSONObject().put("nonce", mine.hex()).put("proof", IntercomCrypto.proof(key, "callee", theirs, mine).hex()))
         val proof = JSONObject(readLine(s.getInputStream()) ?: "").getString("proof").unhex()
-        if (!IntercomCrypto.same(proof, IntercomCrypto.proof(key, "caller", theirs, mine))) { Log.w(TAG, "bad proof from $name"); s.close(); return }
+        if (!IntercomCrypto.same(proof, IntercomCrypto.proof(key, "caller", theirs, mine))) { AppLog.w(TAG, "bad proof from $name"); s.close(); return }
         val session = AudioSession(IntercomCrypto.sessionKey(key, theirs, mine), caller = false)
 
         val announcing = hello.optString("kind") == "announce"
@@ -552,7 +551,7 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
                     if (talking) outs.removeAll { (o, session) -> runCatching { o.write(session.seal(frame)) }.isFailure }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "mic: $e")
+                AppLog.w(TAG, "mic: $e")
             } finally {
                 mic.release()
             }

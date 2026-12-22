@@ -11,10 +11,8 @@ import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaPlayer
-import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
-import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -70,6 +68,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -315,7 +314,7 @@ class AudioFocus(private val audio: AudioManager?) {
 class Voice(
     private val ha: HaClient, private val baseUrl: String, private val scope: CoroutineScope, private val settings: Settings,
     private val assets: AssetManager, private val chime: () -> Unit, private val esp: () -> EspServer? = { null },
-    audio: AudioManager? = null,
+    private val audio: AudioManager? = null, private val recordingsDir: File? = null,
 ) {
     private val _state = MutableStateFlow<VoiceState?>(null)
     /** null = nothing on screen. */
@@ -347,10 +346,11 @@ class Voice(
     /**
      * Starts a turn. [wakePhrase] is the wake word that started it (null for the header button): HA uses it to let
      * only one of several tablets that heard the same word answer. [wake]: what HA's wake word check wants, satellite
-     * turns only. [silent]: no chime, for a turn HA's own question started.
+     * turns only. [silent]: no chime, for a turn HA's own question started. [wakeScore]: how sure the wake word was, for the
+     * recording's header.
      */
     @SuppressLint("MissingPermission") // Settings only shows the mic button once RECORD_AUDIO is granted
-    fun start(pipeline: String, wakePhrase: String? = null, wake: EspWakeVerify? = null, silent: Boolean = false) {
+    fun start(pipeline: String, wakePhrase: String? = null, wake: EspWakeVerify? = null, silent: Boolean = false, wakeScore: Float? = null) {
         job?.cancel()
         _state.value = VoiceState()
         if (!silent && !(settings.quickStart && wakePhrase != null)) chime() // quick start skips it; [turn] plays it if the mic won't open
@@ -362,10 +362,18 @@ class Voice(
             val sat = esp() // a ready ESPHome satellite connection takes this turn; otherwise the WebSocket does
             try {
             while (true) {
-                val ok = runCatching { withTimeoutOrNull(TURN_MS) { if (sat != null) espTurn(sat, wakePhrase.takeIf { followUps == 0 }, wake.takeIf { followUps == 0 }, conversation) else turn(pipeline, wakePhrase.takeIf { followUps == 0 }, conversation) } }
-                if (ok.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch // stop() or a newer turn
+                val first = followUps == 0
+                val path = if (sat != null) "Satellite" else "WebSocket"
+                val trigger = when { !first -> "Follow-up"; silent -> "Home Assistant"; wakePhrase != null -> "Wake word"; else -> "Assist button" }
+                AppLog.i(TAG, "turn start: $trigger via $path")
+                val cap = recordingsDir?.takeIf { settings.keepRecordings }
+                    ?.let { Capture(System.currentTimeMillis(), trigger, wakePhrase.takeIf { first }, wakeScore.takeIf { first }, path, AppLog.seq()) }
+                val ok = runCatching { withTimeoutOrNull(TURN_MS) { if (sat != null) espTurn(sat, wakePhrase.takeIf { first }, wake.takeIf { first }, conversation, cap) else turn(pipeline, wakePhrase.takeIf { first }, conversation, cap) } }
+                val cancelled = ok.exceptionOrNull() is kotlinx.coroutines.CancellationException
+                finishRecording(cap, cancelled)
+                if (cancelled) return@launch // stop() or a newer turn
                 if (ok.isFailure || ok.getOrNull() == null) {
-                    Log.w(TAG, "turn ended badly: ${ok.exceptionOrNull() ?: "timed out"}")
+                    AppLog.w(TAG, "turn ended badly: ${ok.exceptionOrNull() ?: "timed out"}")
                     _state.update { it?.copy(phase = VoicePhase.ERROR, reply = "Something went wrong. Try again.") }
                     settle()
                     delay(3_000)
@@ -388,7 +396,7 @@ class Voice(
      * caller then starts another turn), else "". A turn that times out never returns: the caller sees null.
      */
     @SuppressLint("MissingPermission")
-    private suspend fun turn(pipeline: String, wakePhrase: String?, conversation: String?): String {
+    private suspend fun turn(pipeline: String, wakePhrase: String?, conversation: String?, cap: Capture?): String {
         run {
             if (settings.micBroken) { fail(MIC_BROKEN); return "" }
             duck(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -405,7 +413,7 @@ class Voice(
             // Regular (0) is HA's own detection, so only Relaxed/Aggressive run it on the tablet.
             val level = if (settings.finishedSpeakingOn) settings.finishedSpeaking else 0
             val vad = if (level == 0) null else runCatching { loadVad() }
-                .onFailure { Log.w(TAG, "voice activity model: $it") }.getOrNull()
+                .onFailure { AppLog.w(TAG, "voice activity model: $it") }.getOrNull()
             val end = vad?.let { EndOfSpeech(finishedSpeakingSeconds(level)) }
             val sub = try { ha.subscribe("assist_pipeline/run", {
                 put("start_stage", "stt")
@@ -421,8 +429,12 @@ class Voice(
                 settings.mobileDeviceId.takeIf { it.isNotEmpty() }?.let { put("device_id", it) }
                 // Only a follow-up continues the conversation; a fresh turn stays stateless as before.
                 conversation?.let { put("conversation_id", it) }
-            }, once = true) { e -> _state.update { it?.let { s -> voiceStep(s, e, settings.liveReplyText, settings.speakEarly) } } }
-            } catch (e: Exception) { mic?.release(); throw e }
+            }, once = true) { e ->
+                noteEvent(cap, e)
+                _state.update { it?.let { s -> voiceStep(s, e, settings.liveReplyText, settings.speakEarly) } }
+                cap?.last = _state.value
+            }
+            } catch (e: Exception) { mic?.freeMic(); throw e }
             try {
                 var handler = -1
                 if (mic == null) {
@@ -434,42 +446,50 @@ class Voice(
                     if (mic == null) { fail("Microphone unavailable."); return "" }
                 }
                 val rec = mic ?: return ""
+                cap?.let { it.mode = settings.micMode; it.boost = settings.micBoost; it.effects = rec.effectNames() }
                 // Quick start: nothing is sent until HA's run has started (handler >= 0), so the first words wait here.
                 val preRoll = PreRoll(PRE_ROLL_BYTES)
+                var stoppedBy = "Home Assistant"
                 withContext(Dispatchers.IO) {
                     if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { recordedAt = SystemClock.elapsedRealtime(); rec.startRecording() }
                     val pcm = ShortArray(512) // 32 ms of 16 kHz mono
                     val gate = if (settings.ignoreDistantVoices) VoiceGate() else null
+                    val tenths = settings.micBoost
                     val until = recordedAt + 15_000 // from when the mic started, even if HA was slow to start the run
                     while (_state.value?.phase == VoicePhase.LISTENING && SystemClock.elapsedRealtime() < until) {
                         if (handler < 0 && SystemClock.elapsedRealtime() > recordedAt + 5_000) break // HA never started the run
                         val n = rec.read(pcm, 0, pcm.size)
                         if (n < 0) { settings.micBroken = true; break } // audio service died; see Settings.micBroken
                         if (n > 0) {
+                            boost(pcm, n, tenths) // before the gate, so everything downstream hears it
                             // Chunks heard before the run started take this same path (gate, level, end of speech) and
                             // are only held back from HA until it's ready.
                             gate?.pass(pcm, n) // before anything else hears it, so muted voices don't count as speech
                             val buf = ByteBuffer.allocate(2 * n).order(ByteOrder.LITTLE_ENDIAN).apply { asShortBuffer().put(pcm, 0, n) }.array()
                             if (handler < 0) handler = _state.value?.handler ?: -1
                             if (handler >= 0) {
-                                for (old in preRoll.drain()) ha.sendBinary(byteArrayOf(handler.toByte()) + old)
+                                for (old in preRoll.drain()) { ha.sendBinary(byteArrayOf(handler.toByte()) + old); cap?.add(old) }
                                 ha.sendBinary(byteArrayOf(handler.toByte()) + buf)
+                                cap?.add(buf)
                             } else preRoll.add(buf)
                             _level.value = loudness(buf, buf.size)
                             if (vad != null && end != null) {
                                 vad.process(if (n == pcm.size) pcm else pcm.copyOf(n))
-                                if (!end.process(n / RATE.toFloat(), vad.probability())) break
+                                if (!end.process(n / RATE.toFloat(), vad.probability())) { stoppedBy = "tablet heard silence"; break }
                             }
                         }
                     }
+                    if (stoppedBy == "Home Assistant" && SystemClock.elapsedRealtime() >= until) stoppedBy = "15 s limit"
+                    AppLog.i(TAG, "end of speech: $stoppedBy")
+                    cap?.stoppedBy = stoppedBy
                     _level.value = 0f
                     rec.stop()
                     if (handler >= 0) {
-                        for (old in preRoll.drain()) ha.sendBinary(byteArrayOf(handler.toByte()) + old) // speech ended before the run started
+                        for (old in preRoll.drain()) { ha.sendBinary(byteArrayOf(handler.toByte()) + old); cap?.add(old) } // speech ended before the run started
                         ha.sendBinary(byteArrayOf(handler.toByte())) // handler byte alone = end of audio
                     }
                 }
-                rec.release(); mic = null
+                rec.freeMic(); mic = null
                 if (handler < 0) {
                     if (settings.micBroken) { fail(MIC_BROKEN); return "" }
                     if (_state.value?.quiet == true) return "" // another tablet answered this wake word
@@ -483,7 +503,7 @@ class Voice(
                 // HA sends run-end before a timeout error: give that error a moment so it shows instead of a blank bubble.
                 if (done.phase == VoicePhase.DONE && done.ttsUrl == null) delay(500)
                 done.ttsUrl?.let { url ->
-                    if (withTimeoutOrNull(PLAY_MS) { play(if (url.startsWith("http")) url else baseUrl.trimEnd('/') + url) } == null) Log.w(TAG, "tts playback timed out")
+                    if (withTimeoutOrNull(PLAY_MS) { play(if (url.startsWith("http")) url else baseUrl.trimEnd('/') + url) } == null) AppLog.w(TAG, "tts playback timed out")
                 }
                 // With speak-early the final answer may still be arriving: wait briefly for what a follow-up needs.
                 if (settings.followUps) withTimeoutOrNull(3_000) { _state.first { it == null || it.intentDone || it.phase == VoicePhase.ERROR } }
@@ -495,7 +515,7 @@ class Voice(
                 if (_state.value?.quiet != true) { settle(); delay(4_000) }
                 return ""
             } finally {
-                mic?.release()
+                mic?.freeMic()
                 vad?.close()
                 sub.cancel()
             }
@@ -508,7 +528,7 @@ class Voice(
     private fun quickMic(): AudioRecord? {
         val m = openMic(QUICK_BUFFER_BYTES) ?: return null
         if (runCatching { m.startRecording() }.isSuccess && m.recordingState == AudioRecord.RECORDSTATE_RECORDING) return m
-        m.release()
+        m.freeMic()
         return null
     }
 
@@ -519,7 +539,7 @@ class Voice(
      * a follow-up passes [conversation] and no wake word.
      */
     @SuppressLint("MissingPermission")
-    private suspend fun espTurn(sat: EspServer, wakePhrase: String?, wake: EspWakeVerify?, conversation: String? = null): String {
+    private suspend fun espTurn(sat: EspServer, wakePhrase: String?, wake: EspWakeVerify?, conversation: String? = null, cap: Capture? = null): String {
         if (settings.micBroken) { fail(MIC_BROKEN); return "" }
         duck(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         var quick: AudioRecord? = null
@@ -531,8 +551,9 @@ class Voice(
         try {
             // Socket writes can't happen on the main thread.
             val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase, wake, conversation) }
-            if (r == null) { mic.release(); fail("Home Assistant didn't start listening."); return "" } // the mic must be free while the error lingers
+            if (r == null) { mic.freeMic(); fail("Home Assistant didn't start listening."); return "" } // the mic must be free while the error lingers
             run = r
+            cap?.let { it.mode = settings.micMode; it.boost = settings.micBoost; it.effects = mic.effectNames() }
             val accepted = CompletableDeferred<Boolean>()
             val heardEnd = AtomicBoolean(false)
             return coroutineScope {
@@ -542,7 +563,11 @@ class Voice(
                             EspEvent.ACCEPTED -> accepted.complete(true)
                             EspEvent.REFUSED -> accepted.complete(false)
                             else -> {
-                                espEventToWs(e)?.let { ws -> _state.update { it?.let { s -> voiceStep(s, ws) } } }
+                                espEventToWs(e)?.let { ws ->
+                                    noteEvent(cap, ws)
+                                    _state.update { it?.let { s -> voiceStep(s, ws) } }
+                                    cap?.last = _state.value
+                                }
                                 if (e.type == EspEvent.STT_VAD_END || e.type == EspEvent.STT_END) heardEnd.set(true)
                             }
                         }
@@ -555,33 +580,44 @@ class Voice(
                 try {
                     if (withTimeoutOrNull(5_000) { accepted.await() } != true) {
                         if (_state.value?.quiet == true) return@coroutineScope "" // another tablet answered this wake word
-                        mic.release() // free while the error lingers
+                        mic.freeMic() // free while the error lingers
                         fail("Home Assistant didn't start listening."); return@coroutineScope ""
                     }
                     withContext(Dispatchers.IO) {
                         if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) mic.startRecording()
                         // HA asked for the audio before the wake word (its verifier hears the word itself): first, in the usual chunks.
                         r.wakeAudio?.let { pre ->
-                            for (from in pre.indices step 1024) { val n = minOf(1024, pre.size - from); r.sendAudio(pre.copyOfRange(from, from + n), n) }
+                            for (from in pre.indices step 1024) {
+                                val n = minOf(1024, pre.size - from)
+                                val part = pre.copyOfRange(from, from + n)
+                                r.sendAudio(part, n)
+                                cap?.add(part, n)
+                            }
                         }
                         val pcm = ShortArray(512) // 32 ms of 16 kHz mono
                         val gate = if (settings.ignoreDistantVoices) VoiceGate() else null
+                        val tenths = settings.micBoost
                         val until = SystemClock.elapsedRealtime() + 15_000
                         while (!heardEnd.get() && _state.value?.phase == VoicePhase.LISTENING && SystemClock.elapsedRealtime() < until) {
                             val n = mic.read(pcm, 0, pcm.size)
                             if (n < 0) { settings.micBroken = true; break } // audio service died; see Settings.micBroken
                             if (n > 0) {
+                                boost(pcm, n, tenths)
                                 gate?.pass(pcm, n)
                                 val buf = ByteBuffer.allocate(2 * n).order(ByteOrder.LITTLE_ENDIAN).apply { asShortBuffer().put(pcm, 0, n) }.array()
                                 r.sendAudio(buf, buf.size)
+                                cap?.add(buf)
                                 _level.value = loudness(buf, buf.size)
                             }
                         }
+                        val stoppedBy = if (SystemClock.elapsedRealtime() >= until) "15 s limit" else "Home Assistant"
+                        AppLog.i(TAG, "end of speech: $stoppedBy")
+                        cap?.stoppedBy = stoppedBy
                         _level.value = 0f
                         mic.stop()
                         r.endAudio()
                     }
-                    mic.release()
+                    mic.freeMic()
                     val done = withTimeoutOrNull(30_000) { _state.first { it == null || it.phase >= VoicePhase.SPEAKING } }
                     if (settings.micBroken) { fail(MIC_BROKEN); return@coroutineScope "" }
                     if (done == null) { fail("Home Assistant didn't answer."); return@coroutineScope "" }
@@ -589,7 +625,7 @@ class Voice(
                     // HA sends run-end before a timeout error: give that error a moment so it shows instead of a blank bubble.
                     if (done.phase == VoicePhase.DONE && done.ttsUrl == null) delay(500)
                     done.ttsUrl?.let { url ->
-                        if (withTimeoutOrNull(PLAY_MS) { play(espReplyUrl(url, baseUrl)) } == null) Log.w(TAG, "tts playback timed out")
+                        if (withTimeoutOrNull(PLAY_MS) { play(espReplyUrl(url, baseUrl)) } == null) AppLog.w(TAG, "tts playback timed out")
                     }
                     withContext(Dispatchers.IO) { r.replyFinished() }
                     replied = true
@@ -607,7 +643,7 @@ class Voice(
                 }
             }
         } finally {
-            runCatching { mic.release() } // also covers stop() mid-turn; releasing twice is harmless
+            runCatching { mic.freeMic() } // also covers stop() mid-turn; releasing twice is harmless
             // A cancelled turn still tells HA to stop; a run HA already ended, or a newer one, is left alone.
             // For one HA already ended (the user cut the reply off) HA still waits to hear the reply finished.
             withContext(NonCancellable + Dispatchers.IO) { run?.let { if (it.ended && !replied) it.replyFinished() }; run?.cancel() }
@@ -618,9 +654,34 @@ class Voice(
     @SuppressLint("MissingPermission")
     private fun openMic(buffer: Int = 0): AudioRecord? {
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 3200, buffer)
-        val mic = runCatching { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size) }.getOrNull()
-        if (mic != null && mic.state != AudioRecord.STATE_INITIALIZED) { mic.release(); return null }
+        val mic = openVoiceMic(settings, audio, size)
+        mic?.let { AppLog.i(TAG, "mic open: ${it.describe(settings)}") }
         return mic
+    }
+
+    /** Logs a pipeline event the turn's log should show, and keeps HA's error for the recording. */
+    private fun noteEvent(cap: Capture?, e: JSONObject) {
+        val d = e.optJSONObject("data")
+        when (val type = e.optString("type")) {
+            "run-start", "intent-end", "tts-end" -> AppLog.i(TAG, type)
+            "stt-end" -> AppLog.i(TAG, "stt-end \"${d?.optJSONObject("stt_output")?.optString("text").orEmpty().trim()}\"")
+            "error" -> {
+                val code = d?.optString("code").orEmpty()
+                AppLog.e(TAG, "error $code")
+                cap?.let { it.errorCode = code; it.errorMessage = d?.optString("message").orEmpty() }
+            }
+        }
+    }
+
+    /** Saves the turn's recording in the background; [cancelled] = stop() or a newer turn cut it off. */
+    private fun finishRecording(cap: Capture?, cancelled: Boolean) {
+        val dir = recordingsDir ?: return
+        if (cap == null) return
+        cap.endSeq = AppLog.seq()
+        if (cancelled) cap.stoppedBy = "Stopped" else cap.last = _state.value ?: cap.last
+        val keep = settings.recordingsKept
+        // Its own coroutine: the turn's job may be the one being cancelled.
+        scope.launch(Dispatchers.IO) { runCatching { Recordings.save(dir, cap, keep) }.onFailure { AppLog.w(TAG, "saving recording: $it") } }
     }
 
     /** ESPHome's microVAD model on the wake word engine. Cutoff 1 so it never "detects"; only [MicroWakeWord.probability] is read. */
@@ -714,8 +775,13 @@ class Voice(
 
     /** Plays the reply and returns when it's done: true if something was heard, false if it failed. */
     private suspend fun play(url: String): Boolean {
+        val from = SystemClock.elapsedRealtime()
+        try { return playReply(url) } finally { AppLog.i(TAG, "reply played, ${"%.1f".format((SystemClock.elapsedRealtime() - from) / 1000.0)} s") }
+    }
+
+    private suspend fun playReply(url: String): Boolean {
         duck(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-        if (settings.streamReplies) try { if (streamPlay(url)) return true } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "streamed tts: $e") }
+        if (settings.streamReplies) try { if (streamPlay(url)) return true } catch (e: CancellationException) { throw e } catch (e: Exception) { AppLog.w(TAG, "streamed tts: $e") }
         return mediaPlayerPlay(url)
     }
 
@@ -790,7 +856,7 @@ class Voice(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "streamed tts: $e")
+            AppLog.w(TAG, "streamed tts: $e")
             written > 0
         } finally {
             runCatching { codec?.stop() }
@@ -822,9 +888,9 @@ class Voice(
             p.setDataSource(url)
             p.setOnPreparedListener { it.start() }
             p.setOnCompletionListener { finish(true) }
-            p.setOnErrorListener { _, what, extra -> Log.w(TAG, "tts playback $what/$extra"); finish(false); true }
+            p.setOnErrorListener { _, what, extra -> AppLog.w(TAG, "tts playback $what/$extra"); finish(false); true }
             p.prepareAsync()
-        }.onFailure { Log.w(TAG, "tts playback: $it"); finish(false) }
+        }.onFailure { AppLog.w(TAG, "tts playback: $it"); finish(false) }
     }
 
     companion object {

@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.util.Log
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -127,7 +126,7 @@ class MainActivity : ComponentActivity() {
     val esp: EspServer = EspServer(
         identity = ::espId,
         wakeWords = ::espWakeWords,
-        log = { Log.i("EspServer", it) },
+        log = { AppLog.i("EspServer", it) },
         noiseKey = { espKeyFromText(settings.espNoiseKey) },
         saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
         keyChanged = ::announceEsp,
@@ -142,10 +141,10 @@ class MainActivity : ComponentActivity() {
         playerState = { player.status() },
         onPlayerCommand = { c -> lifecycleScope.launch { player.command(c, settings.haUrl) } },
     )
-    private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
+    private val mdns by lazy { EspMdns(this) { AppLog.i("EspMdns", it) } }
 
     /** HA's media player for this tablet; built when first needed. Its state changes go to HA off the main thread. */
-    private val player: TabletPlayer by lazy { TabletPlayer(this, { Log.i("TabletPlayer", it) }) { lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } } }
+    private val player: TabletPlayer by lazy { TabletPlayer(this, { AppLog.i("TabletPlayer", it) }) { lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } } }
 
     /** What HA's wake word picker shows: the bundled words, the downloaded one if chosen, and the active one. */
     private fun espWakeWords() = espOfferedWords(WAKE_WORDS, settings.wakeWord, settings.wakeWordLabel)
@@ -155,10 +154,10 @@ class MainActivity : ComponentActivity() {
 
     /** HA's picker chose a wake word: take it if the tablet has it (and may listen), none = Off. */
     private fun onEspWakeWords(ids: List<String>) {
-        val id = espWakeChoice(ids, espWakeWords().available) ?: run { Log.w("EspServer", "Ignoring unknown wake word from HA: $ids"); return }
+        val id = espWakeChoice(ids, espWakeWords().available) ?: run { AppLog.w("EspServer", "Ignoring unknown wake word from HA: $ids"); return }
         if (id == settings.wakeWord) return
         if (id.isNotEmpty() && ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Log.w("EspServer", "Ignoring wake word from HA: no microphone permission"); return
+            AppLog.w("EspServer", "Ignoring wake word from HA: no microphone permission"); return
         }
         wakeFromHa = id
         if (WAKE_WORDS.any { it.first == id }) settings.wakeWordLabel = ""
@@ -189,14 +188,14 @@ class MainActivity : ComponentActivity() {
         // Device owner installs without asking, so keep up with releases on our own. Others update from HA (command_update) or Obtainium.
         if (Updater.silent(this)) lifecycleScope.launch {
             while (true) {
-                Log.i("Updater", if (settings.selfUpdate) "checked: " + runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" } else "skipped: Update LightHA by itself is off")
+                AppLog.i("Updater", if (settings.selfUpdate) "checked: " + runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" } else "skipped: Update LightHA by itself is off")
                 delay(6 * 3_600_000L)
             }
         }
 
         val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
-        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }, audio = getSystemService(AUDIO_SERVICE) as? AudioManager).also { this.voice = it }
+        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }, audio = getSystemService(AUDIO_SERVICE) as? AudioManager, recordingsDir = java.io.File(filesDir, "recordings")).also { this.voice = it }
         // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
         if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
             settings.espSeed = java.util.UUID.randomUUID().toString()
@@ -243,27 +242,30 @@ class MainActivity : ComponentActivity() {
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
         // With "Say stop" it also listens for that while a reply plays or a timer rings, and with "Interrupt replies
         // with the wake word" for the wake word during a reply too: see listenGate.
-        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
+        wake = WakeWordListener(this, settings, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
             if (timerAlert.value != null) stopTimer()
             if (voice.state.value?.settled == false) voice.stop() // a reply being played; a lingering bubble has nothing to cut off
         }) { pre, probability, cutoff ->
             wakeScreen()
-            voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) })
+            voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) }, wakeScore = probability)
         }
         lifecycleScope.launch {
-            combine(voice.state, intercom.state, timerAlert, snapshotFlow { WakePrefs(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts) }) { turn, call, ring, p ->
-                val g = listenGate(turn, call != null, p.paused, p.micBroken, p.stopWord, p.wakeInterrupts, ring != null)
-                Triple(p.word, p.sensitivity, g).takeIf { g.wake || g.stop }
+            // The Developer page's mic test counts as a call: the wake word lets go of the mic for it.
+            combine(voice.state, intercom.state, timerAlert, snapshotFlow { WakePrefs(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, settings.micPrefs()) }, micTest) { turn, call, ring, p, test ->
+                val g = listenGate(turn, call != null || test, p.paused, p.micBroken, p.stopWord, p.wakeInterrupts, ring != null)
+                (p to g).takeIf { g.wake || g.stop }
             }
                 .distinctUntilChanged()
-                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first, w.second, w.third.wake, w.third.stop) }
+                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first.word, w.first.sensitivity, w.second.wake, w.second.stop) }
         }
+        // The Developer page's mic test can't start while a turn or call holds the mic.
+        lifecycleScope.launch { combine(voice.state, intercom.state) { turn, call -> turn?.settled == false || call != null }.collect { voiceBusy.value = it } }
         // Watchdog: if the listener ever ends while no turn is running (a missed state change, an odd failure),
         // bring it back within a few seconds. start() is a no-op while it's healthy.
         lifecycleScope.launch {
             while (true) {
                 delay(5_000)
-                val g = listenGate(voice.state.value, intercom.state.value != null, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, timerAlert.value != null)
+                val g = listenGate(voice.state.value, intercom.state.value != null || micTest.value, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, timerAlert.value != null)
                 if (g.wake && settings.wakeWord.isNotEmpty() || g.stop) wake?.start(settings.wakeWord, settings.wakeSensitivity, g.wake, g.stop)
             }
         }
@@ -373,7 +375,7 @@ class MainActivity : ComponentActivity() {
                 .distinctUntilChanged()
                 .collectLatest { on ->
                     if (!on) return@collectLatest
-                    runCatching { mobile?.enablePush() }.onFailure { Log.w("MobileApp", "push setup failed: $it"); return@collectLatest }
+                    runCatching { mobile?.enablePush() }.onFailure { AppLog.w("MobileApp", "push setup failed: $it"); return@collectLatest }
                     val sub = mobile?.listen { message, data -> lifecycleScope.launch { onPush(message, data) } }
                     try { awaitCancellation() } finally { sub?.cancel() }
                 }
@@ -390,7 +392,7 @@ class MainActivity : ComponentActivity() {
                 while (true) {
                     runCatching { ha.postJson("/api/intent/handle", JSONObject().put("name", "HassTimerStatus")) }
                         .onSuccess { activeTimers.value = parseTimers(it, dev, SystemClock.elapsedRealtime()) + activeTimers.value.filter { t -> t.satellite } }
-                        .onFailure { Log.w("Timers", "status failed: $it") }
+                        .onFailure { AppLog.w("Timers", "status failed: $it") }
                     if (activeTimers.value.isEmpty()) break
                     delay(60_000)
                 }
@@ -493,13 +495,13 @@ class MainActivity : ComponentActivity() {
             "command_screen_on" -> { wakeScreen(); commands.tryEmit(message to data) }
             "command_screensaver", "command_webview" -> commands.tryEmit(message to data)
             "command_screen_brightness_level" -> settings.brightness = data.optString("command").toIntOrNull()?.let { (it / 255f).coerceIn(0.05f, 1f) } ?: -1f
-            "command_screen_off" -> if (!ScreenOff.lock(this)) { Log.w("MobileApp", "screen off needs Settings > Kiosk > Allow turning the screen off"); ScreenOff.dream(this) }
+            "command_screen_off" -> if (!ScreenOff.lock(this)) { AppLog.w("MobileApp", "screen off needs Settings > Kiosk > Allow turning the screen off"); ScreenOff.dream(this) }
             "command_keep_screen_on" -> { settings.keepScreenOn = data.optString("command") == "turn_on"; applyWindow() }
             "command_volume_level" -> setVolume(data.optString("media_stream", "music_stream"), data.optString("command").toIntOrNull())
             "command_launch_app" -> packageManager.getLaunchIntentForPackage(data.optString("package_name"))
-                ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: Log.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
+                ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: AppLog.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
             "command_reload" -> recreate()
-            "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }) }
+            "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { AppLog.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }) }
             "TTS" -> { if (settings.announceWakesScreen) wakeScreen(); voice?.say(data.optString("tts_text"), settings.voicePipeline) }
             // As the Companion app: HA pauses or resumes the on-tablet wake word.
             "command_wake_word_detection" -> if (settings.remoteWakeControl) when (data.optString("command")) {
@@ -511,7 +513,7 @@ class MainActivity : ComponentActivity() {
         if (data.optString("group") == "timers") { ringTimer(timerText(message)); timerRefresh.value++ }
         val ic = intercom ?: return
         when (message) {
-            "intercom_call" -> if (!ic.callByName(data.optString("kiosk"))) Log.w("Intercom", "HA asked to call '${data.optString("kiosk")}': not found or busy")
+            "intercom_call" -> if (!ic.callByName(data.optString("kiosk"))) AppLog.w("Intercom", "HA asked to call '${data.optString("kiosk")}': not found or busy")
             "intercom_hangup", "intercom_decline" -> ic.hangup()
             "intercom_answer" -> ic.answer()
             "intercom_dnd_on" -> settings.intercomDnd = 1
@@ -590,7 +592,7 @@ class MainActivity : ComponentActivity() {
 
     private fun send(list: List<Sensor>) {
         val m = mobile ?: return
-        if (list.isNotEmpty()) lifecycleScope.launch { runCatching { m.report(list) }.onFailure { Log.w("MobileApp", "report failed: $it") } }
+        if (list.isNotEmpty()) lifecycleScope.launch { runCatching { m.report(list) }.onFailure { AppLog.w("MobileApp", "report failed: $it") } }
     }
 
     // Fires on every small change (voltage too); only level, charger and whole degrees go to HA.
@@ -630,10 +632,10 @@ class MainActivity : ComponentActivity() {
 
     /** [level] is a step on the stream's own scale (music is usually 0-15), as in the Companion app. */
     private fun setVolume(stream: String, level: Int?) {
-        val s = STREAMS[stream] ?: run { Log.w("MobileApp", "unknown media_stream '$stream'"); return }
+        val s = STREAMS[stream] ?: run { AppLog.w("MobileApp", "unknown media_stream '$stream'"); return }
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         // Ring and notification volume throw under Do Not Disturb.
-        if (level != null) runCatching { audio.setStreamVolume(s, level.coerceIn(0, audio.getStreamMaxVolume(s)), 0) }.onFailure { Log.w("MobileApp", "volume: $it") }
+        if (level != null) runCatching { audio.setStreamVolume(s, level.coerceIn(0, audio.getStreamMaxVolume(s)), 0) }.onFailure { AppLog.w("MobileApp", "volume: $it") }
         reportVolume()
     }
 
