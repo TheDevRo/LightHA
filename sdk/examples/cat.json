@@ -1,0 +1,119 @@
+{
+  "format": "lightha-character",
+  "version": 1,
+  "name": "Cat",
+  "author": "LightHA",
+  "description": "A round orange cat with a swishing tail. Its mouth opens with the voice level.",
+  "license": "CC0-1.0",
+  "canvas": { "width": 120, "height": 140 },
+  "palette": {
+    "fur": "#f2994a",
+    "belly": "#fde3c8",
+    "face": "#1d2430",
+    "pink": "#f2a2b8",
+    "eyes": "#6fcf97",
+    "alert": "#eb5757"
+  },
+  "layers": [
+    { "id": "shadow", "type": "ellipse", "cx": 60, "cy": 133, "rx": 36, "ry": 5, "fill": "#00000040" },
+    {
+      "id": "tail",
+      "type": "path",
+      "d": "M88 116 C118 116 118 76 100 68",
+      "stroke": "@fur",
+      "strokeWidth": 10,
+      "lineCap": "round",
+      "pivot": [88, 116]
+    },
+    { "id": "body", "type": "ellipse", "cx": 60, "cy": 106, "rx": 32, "ry": 26, "fill": "@fur" },
+    { "id": "belly", "type": "ellipse", "cx": 60, "cy": 112, "rx": 18, "ry": 16, "fill": "@belly" },
+    { "id": "pawLeft", "type": "ellipse", "cx": 46, "cy": 128, "rx": 10, "ry": 6, "fill": "@belly" },
+    { "id": "pawRight", "type": "ellipse", "cx": 74, "cy": 128, "rx": 10, "ry": 6, "fill": "@belly" },
+    {
+      "id": "head",
+      "type": "group",
+      "pivot": [60, 76],
+      "children": [
+        { "id": "earLeft", "type": "polygon", "points": [[24, 44], [28, 8], [54, 30]], "fill": "@fur", "pivot": [40, 36] },
+        { "id": "earRight", "type": "polygon", "points": [[96, 44], [92, 8], [66, 30]], "fill": "@fur", "pivot": [80, 36] },
+        { "id": "earLeftInner", "type": "polygon", "points": [[32, 38], [33, 20], [46, 31]], "fill": "@pink" },
+        { "id": "earRightInner", "type": "polygon", "points": [[88, 38], [87, 20], [74, 31]], "fill": "@pink" },
+        { "id": "face", "type": "ellipse", "cx": 60, "cy": 58, "rx": 38, "ry": 32, "fill": "@fur" },
+        { "id": "muzzle", "type": "ellipse", "cx": 60, "cy": 70, "rx": 15, "ry": 10, "fill": "@belly" },
+        {
+          "id": "eyes",
+          "type": "group",
+          "pivot": [60, 54],
+          "children": [
+            { "id": "eyeLeft", "type": "ellipse", "cx": 44, "cy": 54, "rx": 6.5, "ry": 8, "fill": "@eyes" },
+            { "id": "eyeRight", "type": "ellipse", "cx": 76, "cy": 54, "rx": 6.5, "ry": 8, "fill": "@eyes" },
+            { "id": "pupilLeft", "type": "ellipse", "cx": 44, "cy": 54, "rx": 2.5, "ry": 6, "fill": "@face" },
+            { "id": "pupilRight", "type": "ellipse", "cx": 76, "cy": 54, "rx": 2.5, "ry": 6, "fill": "@face" }
+          ]
+        },
+        { "id": "nose", "type": "polygon", "points": [[55, 64], [65, 64], [60, 70]], "fill": "@pink" },
+        {
+          "id": "smile",
+          "type": "path",
+          "d": "M60 70 Q60 77 53 76 M60 70 Q60 77 67 76",
+          "stroke": "@face",
+          "strokeWidth": 2,
+          "lineCap": "round"
+        },
+        { "id": "mouthOpen", "type": "ellipse", "cx": 60, "cy": 75, "rx": 6, "ry": 5, "fill": "@face", "opacity": 0 },
+        { "id": "whiskersLeft", "type": "path", "d": "M30 66 L12 62 M30 71 L12 73", "stroke": "@belly", "strokeWidth": 1.5, "lineCap": "round" },
+        { "id": "whiskersRight", "type": "path", "d": "M90 66 L108 62 M90 71 L108 73", "stroke": "@belly", "strokeWidth": 1.5, "lineCap": "round" }
+      ]
+    }
+  ],
+  "states": {
+    "idle": {
+      "tracks": [
+        { "layer": "tail", "prop": "rotate", "keys": [[0, -6], [1.5, 8], [3, -6]], "loop": true },
+        { "layer": "head", "prop": "y", "keys": [[0, 0], [1.8, -2], [3.6, 0]], "loop": true },
+        { "layer": "eyes", "prop": "scaleY", "keys": [[0, 1], [4, 1], [4.1, 0.1], [4.2, 1], [5, 1]], "loop": true, "ease": "linear" }
+      ]
+    },
+    "listening": {
+      "tracks": [
+        { "layer": "earLeft", "prop": "rotate", "keys": [[0, 0], [0.5, -10], [1, 0]], "loop": true },
+        { "layer": "earRight", "prop": "rotate", "keys": [[0, 0], [0.5, 10], [1, 0]], "loop": true },
+        { "layer": "tail", "prop": "rotate", "keys": [[0, -2], [0.8, 4], [1.6, -2]], "loop": true }
+      ],
+      "bind": [
+        { "layer": "eyes", "prop": "scale", "input": "level", "from": [0, 1], "to": [1, 1.2] }
+      ]
+    },
+    "thinking": {
+      "tracks": [
+        { "layer": "head", "prop": "rotate", "keys": [[0, -6], [1.5, 6], [3, -6]], "loop": true },
+        { "layer": "eyes", "prop": "x", "keys": [[0, -4], [1.5, 4], [3, -4]], "loop": true }
+      ]
+    },
+    "speaking": {
+      "transition": 0.1,
+      "set": {
+        "mouthOpen": { "opacity": 1 },
+        "smile": { "opacity": 0 }
+      },
+      "tracks": [
+        { "layer": "tail", "prop": "rotate", "keys": [[0, -10], [0.6, 10], [1.2, -10]], "loop": true }
+      ],
+      "bind": [
+        { "layer": "mouthOpen", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [0.2, 1.5] },
+        { "layer": "head", "prop": "y", "input": "level", "from": [0, 1], "to": [0, -2] }
+      ]
+    },
+    "error": {
+      "tracks": [
+        { "layer": "head", "prop": "x", "keys": [[0, 0], [0.05, -2], [0.1, 2], [0.15, 0]], "loop": true, "ease": "linear" }
+      ],
+      "set": {
+        "eyeLeft": { "fill": "@alert" },
+        "eyeRight": { "fill": "@alert" },
+        "earLeft": { "rotate": -14 },
+        "earRight": { "rotate": 14 }
+      }
+    }
+  }
+}

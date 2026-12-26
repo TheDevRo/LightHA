@@ -1,0 +1,171 @@
+{
+  "format": "lightha-character",
+  "version": 1,
+  "name": "Built-in Robot",
+  "author": "LightHA",
+  "description": "The app's built-in Robot rebuilt as an SDK file: same shapes, proportions, colors and per-state motion (sine waves driven by time and the voice level), in the default look (single antenna, round eyes, dark face screen). Approximations: blinking is a smooth dip instead of an instant snap; the thinking LED chase is a smooth hump per bar instead of a hard step; speaking LED bars follow the voice with a fixed 5-unit baseline instead of one that follows the level. Palette: 'light' is the accent (the app uses its theme accent), 'body' and 'bodyDark' are the two ends of the body gradient. Start from this file to make a character that moves like the built-ins.",
+  "license": "CC0-1.0",
+  "canvas": { "width": 120, "height": 140 },
+  "palette": {
+    "body": "#3A3E48",
+    "bodyDark": "#23262D",
+    "light": "#FFB74D",
+    "alert": "#E57373",
+    "metal": "#4A4F5A",
+    "trim": "#6A707C",
+    "screen": "#0B0C0F"
+  },
+  "layers": [
+    { "id": "shadow", "type": "ellipse", "cx": 60, "cy": 136, "rx": 34, "ry": 4, "fill": "#00000059" },
+    { "id": "torso", "type": "rect", "x": 38, "y": 104, "w": 44, "h": 28, "r": 12, "fill": { "linear": [0, 0, 0, 28], "stops": [[0, "@body"], [1, "@bodyDark"]] }, "stroke": "@metal", "strokeWidth": 1.5 },
+    { "id": "chest", "type": "circle", "cx": 60, "cy": 118, "r": 5, "fill": "@light" },
+    {
+      "id": "bot",
+      "type": "group",
+      "pivot": [60, 100],
+      "children": [
+        { "id": "antenna", "type": "path", "d": "M60 36 L60 18", "stroke": "@trim", "strokeWidth": 3, "lineCap": "round" },
+        { "id": "lampGlow", "type": "circle", "cx": 60, "cy": 14, "r": 14, "fill": "@light", "opacity": 0.35 },
+        { "id": "lampBulb", "type": "circle", "cx": 60, "cy": 14, "r": 6, "fill": "@light" },
+        { "id": "earL", "type": "rect", "x": 14, "y": 56, "w": 8, "h": 22, "r": 4, "fill": "@metal" },
+        { "id": "earR", "type": "rect", "x": 98, "y": 56, "w": 8, "h": 22, "r": 4, "fill": "@metal" },
+        { "id": "head", "type": "rect", "x": 20, "y": 36, "w": 80, "h": 70, "r": 26, "fill": { "linear": [0, 0, 0, 70], "stops": [[0, "@body"], [1, "@bodyDark"]] }, "stroke": "@metal", "strokeWidth": 1.5 },
+        { "id": "screen", "type": "rect", "x": 28, "y": 46, "w": 64, "h": 34, "r": 14, "fill": "@screen" },
+        {
+          "id": "eyes",
+          "type": "group",
+          "children": [
+            { "id": "eyeL", "type": "rect", "x": 38, "y": 54, "w": 16, "h": 18, "r": 6, "fill": "@light" },
+            { "id": "eyeR", "type": "rect", "x": 66, "y": 54, "w": 16, "h": 18, "r": 6, "fill": "@light" }
+          ]
+        },
+        { "id": "cross", "type": "path", "d": "M38 54 L54 72 M54 54 L38 72 M66 54 L82 72 M82 54 L66 72", "stroke": "@alert", "strokeWidth": 4, "lineCap": "round", "visible": false },
+        { "id": "ledBack", "type": "rect", "x": 34, "y": 86, "w": 52, "h": 12, "r": 6, "fill": "@screen" },
+        { "id": "led0", "type": "rect", "x": 38, "y": 90.5, "w": 4.6, "h": 3, "r": 1.5, "fill": "@light" },
+        { "id": "led1", "type": "rect", "x": 44.6, "y": 90.5, "w": 4.6, "h": 3, "r": 1.5, "fill": "@light" },
+        { "id": "led2", "type": "rect", "x": 51.2, "y": 90.5, "w": 4.6, "h": 3, "r": 1.5, "fill": "@light" },
+        { "id": "led3", "type": "rect", "x": 57.8, "y": 90.5, "w": 4.6, "h": 3, "r": 1.5, "fill": "@light" },
+        { "id": "led4", "type": "rect", "x": 64.4, "y": 90.5, "w": 4.6, "h": 3, "r": 1.5, "fill": "@light" },
+        { "id": "led5", "type": "rect", "x": 71, "y": 90.5, "w": 4.6, "h": 3, "r": 1.5, "fill": "@light" },
+        { "id": "led6", "type": "rect", "x": 77.6, "y": 90.5, "w": 4.6, "h": 3, "r": 1.5, "fill": "@light" }
+      ]
+    }
+  ],
+  "states": {
+    "idle": {
+      "set": { "chest": { "opacity": 0.4 } },
+      "waves": [
+        { "layer": "bot", "prop": "y", "period": 3.927, "amp": 1.5 },
+        { "layer": "lampGlow", "prop": "opacity", "period": 1.5708, "phase": 0.25, "offset": 0.775, "amp": -0.225 },
+        { "layer": "lampGlow", "prop": "r", "period": 1.5708, "phase": 0.25, "offset": 12.65, "amp": -1.35 },
+        { "layer": "lampBulb", "prop": "opacity", "period": 1.5708, "phase": 0.25, "offset": 0.775, "amp": -0.225 },
+        { "layer": "eyeL", "prop": "h", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 18, "amp": -16 },
+        { "layer": "eyeL", "prop": "y", "shape": "pulse", "period": 3.6, "duty": 0.0389, "amp": 8 },
+        { "layer": "eyeR", "prop": "h", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 18, "amp": -16 },
+        { "layer": "eyeR", "prop": "y", "shape": "pulse", "period": 3.6, "duty": 0.0389, "amp": 8 }
+      ]
+    },
+    "listening": {
+      "bind": [
+        { "layer": "bot", "prop": "rotate", "input": "level", "from": [0, 1], "to": [0, 3] },
+        { "layer": "lampGlow", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.5, 1] },
+        { "layer": "lampGlow", "prop": "r", "input": "level", "from": [0, 1], "to": [11, 14] },
+        { "layer": "lampBulb", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.5, 1] },
+        { "layer": "chest", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.5, 1] },
+        { "layer": "eyeL", "prop": "h", "input": "level", "from": [0, 1], "to": [18, 22] },
+        { "layer": "eyeL", "prop": "y", "input": "level", "from": [0, 1], "to": [0, -2] },
+        { "layer": "eyeR", "prop": "h", "input": "level", "from": [0, 1], "to": [18, 22] },
+        { "layer": "eyeR", "prop": "y", "input": "level", "from": [0, 1], "to": [0, -2] },
+        { "layer": "led0", "prop": "h", "input": "level", "from": [0.36, 1.36], "to": [2, 10] },
+        { "layer": "led0", "prop": "y", "input": "level", "from": [0.36, 1.36], "to": [0.5, -3.5] },
+        { "layer": "led1", "prop": "h", "input": "level", "from": [0.24, 1.24], "to": [2, 10] },
+        { "layer": "led1", "prop": "y", "input": "level", "from": [0.24, 1.24], "to": [0.5, -3.5] },
+        { "layer": "led2", "prop": "h", "input": "level", "from": [0.12, 1.12], "to": [2, 10] },
+        { "layer": "led2", "prop": "y", "input": "level", "from": [0.12, 1.12], "to": [0.5, -3.5] },
+        { "layer": "led3", "prop": "h", "input": "level", "from": [0, 1], "to": [2, 10] },
+        { "layer": "led3", "prop": "y", "input": "level", "from": [0, 1], "to": [0.5, -3.5] },
+        { "layer": "led4", "prop": "h", "input": "level", "from": [0.12, 1.12], "to": [2, 10] },
+        { "layer": "led4", "prop": "y", "input": "level", "from": [0.12, 1.12], "to": [0.5, -3.5] },
+        { "layer": "led5", "prop": "h", "input": "level", "from": [0.24, 1.24], "to": [2, 10] },
+        { "layer": "led5", "prop": "y", "input": "level", "from": [0.24, 1.24], "to": [0.5, -3.5] },
+        { "layer": "led6", "prop": "h", "input": "level", "from": [0.36, 1.36], "to": [2, 10] },
+        { "layer": "led6", "prop": "y", "input": "level", "from": [0.36, 1.36], "to": [0.5, -3.5] }
+      ]
+    },
+    "thinking": {
+      "set": { "eyeL": { "h": 10, "y": 58 }, "eyeR": { "h": 10, "y": 58 } },
+      "waves": [
+        { "layer": "bot", "prop": "rotate", "period": 4.488, "amp": 7 },
+        { "layer": "eyes", "prop": "x", "period": 3.1416, "amp": 6 },
+        { "layer": "lampGlow", "prop": "opacity", "shape": "square", "period": 0.4488, "offset": 0.6, "amp": 0.4 },
+        { "layer": "lampGlow", "prop": "r", "shape": "square", "period": 0.4488, "offset": 11.6, "amp": 2.4 },
+        { "layer": "lampBulb", "prop": "opacity", "shape": "square", "period": 0.4488, "offset": 0.6, "amp": 0.4 },
+        { "layer": "chest", "prop": "opacity", "shape": "square", "period": 0.4488, "offset": 0.6, "amp": 0.4 },
+        { "layer": "led0", "prop": "h", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": 0, "offset": 2, "amp": 6 },
+        { "layer": "led0", "prop": "y", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": 0, "offset": 0.5, "amp": -3 },
+        { "layer": "led1", "prop": "h", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.142857, "offset": 2, "amp": 6 },
+        { "layer": "led1", "prop": "y", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.142857, "offset": 0.5, "amp": -3 },
+        { "layer": "led2", "prop": "h", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.285714, "offset": 2, "amp": 6 },
+        { "layer": "led2", "prop": "y", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.285714, "offset": 0.5, "amp": -3 },
+        { "layer": "led3", "prop": "h", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.428571, "offset": 2, "amp": 6 },
+        { "layer": "led3", "prop": "y", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.428571, "offset": 0.5, "amp": -3 },
+        { "layer": "led4", "prop": "h", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.571429, "offset": 2, "amp": 6 },
+        { "layer": "led4", "prop": "y", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.571429, "offset": 0.5, "amp": -3 },
+        { "layer": "led5", "prop": "h", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.714286, "offset": 2, "amp": 6 },
+        { "layer": "led5", "prop": "y", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.714286, "offset": 0.5, "amp": -3 },
+        { "layer": "led6", "prop": "h", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.857143, "offset": 2, "amp": 6 },
+        { "layer": "led6", "prop": "y", "shape": "pulse", "period": 1.16667, "duty": 0.142857, "phase": -0.857143, "offset": 0.5, "amp": -3 }
+      ]
+    },
+    "speaking": {
+      "waves": [
+        { "layer": "bot", "prop": "y", "period": 0.69813, "amp": 1.2, "by": "level" },
+        { "layer": "eyeL", "prop": "h", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 18, "amp": -16 },
+        { "layer": "eyeL", "prop": "y", "shape": "pulse", "period": 3.6, "duty": 0.0389, "amp": 8 },
+        { "layer": "eyeR", "prop": "h", "shape": "pulse", "period": 3.6, "duty": 0.0389, "offset": 18, "amp": -16 },
+        { "layer": "eyeR", "prop": "y", "shape": "pulse", "period": 3.6, "duty": 0.0389, "amp": 8 },
+        { "layer": "led0", "prop": "h", "period": 0.3927, "phase": 0, "offset": 5, "amp": 5, "by": "level" },
+        { "layer": "led0", "prop": "y", "period": 0.3927, "phase": 0, "offset": -1, "amp": -2.5, "by": "level" },
+        { "layer": "led1", "prop": "h", "period": 0.3927, "phase": 0.27056, "offset": 5, "amp": 5, "by": "level" },
+        { "layer": "led1", "prop": "y", "period": 0.3927, "phase": 0.27056, "offset": -1, "amp": -2.5, "by": "level" },
+        { "layer": "led2", "prop": "h", "period": 0.3927, "phase": 0.54113, "offset": 5, "amp": 5, "by": "level" },
+        { "layer": "led2", "prop": "y", "period": 0.3927, "phase": 0.54113, "offset": -1, "amp": -2.5, "by": "level" },
+        { "layer": "led3", "prop": "h", "period": 0.3927, "phase": 0.81169, "offset": 5, "amp": 5, "by": "level" },
+        { "layer": "led3", "prop": "y", "period": 0.3927, "phase": 0.81169, "offset": -1, "amp": -2.5, "by": "level" },
+        { "layer": "led4", "prop": "h", "period": 0.3927, "phase": 1.08225, "offset": 5, "amp": 5, "by": "level" },
+        { "layer": "led4", "prop": "y", "period": 0.3927, "phase": 1.08225, "offset": -1, "amp": -2.5, "by": "level" },
+        { "layer": "led5", "prop": "h", "period": 0.3927, "phase": 1.35282, "offset": 5, "amp": 5, "by": "level" },
+        { "layer": "led5", "prop": "y", "period": 0.3927, "phase": 1.35282, "offset": -1, "amp": -2.5, "by": "level" },
+        { "layer": "led6", "prop": "h", "period": 0.3927, "phase": 1.62338, "offset": 5, "amp": 5, "by": "level" },
+        { "layer": "led6", "prop": "y", "period": 0.3927, "phase": 1.62338, "offset": -1, "amp": -2.5, "by": "level" }
+      ],
+      "bind": [
+        { "layer": "lampGlow", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.6, 1] },
+        { "layer": "lampGlow", "prop": "r", "input": "level", "from": [0, 1], "to": [11.6, 14] },
+        { "layer": "lampBulb", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.6, 1] },
+        { "layer": "chest", "prop": "opacity", "input": "level", "from": [0, 1], "to": [0.6, 1] },
+        { "layer": "eyeL", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [1, 0.85] },
+        { "layer": "eyeR", "prop": "scaleY", "input": "level", "from": [0, 1], "to": [1, 0.85] }
+      ]
+    },
+    "error": {
+      "waves": [
+        { "layer": "bot", "prop": "rotate", "period": 0.2094, "amp": 2.5 }
+      ],
+      "set": {
+        "eyes": { "visible": false },
+        "cross": { "visible": true },
+        "lampGlow": { "fill": "@alert" },
+        "lampBulb": { "fill": "@alert" },
+        "chest": { "fill": "@alert" },
+        "led0": { "fill": "@alert", "h": 5, "y": 89.5 },
+        "led1": { "fill": "@alert", "h": 2, "y": 91 },
+        "led2": { "fill": "@alert", "h": 5, "y": 89.5 },
+        "led3": { "fill": "@alert", "h": 2, "y": 91 },
+        "led4": { "fill": "@alert", "h": 5, "y": 89.5 },
+        "led5": { "fill": "@alert", "h": 2, "y": 91 },
+        "led6": { "fill": "@alert", "h": 5, "y": 89.5 }
+      }
+    }
+  }
+}
