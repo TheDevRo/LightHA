@@ -148,9 +148,11 @@ fun parsePairs(json: String): Map<String, Paired> = runCatching {
  *
  * Wire: a tablet taking calls sends a UDP beacon to [BEACON_PORT]. Everything else is one TCP connection to its
  * [PORT], starting with a JSON line from the caller:
- *  - `{kind: pair, id, name, pub}`: the callee answers `{pub}`, both derive the secret and code (see
- *    [IntercomCrypto]), then the callee sends `accept` or `decline` once someone taps.
- *  - `{kind: call|announce, id, name, nonce}`: the callee answers `{nonce, proof}` (or `{status: unpaired}`), the
+ *  - `{kind: pair, id, name, commit}`: the callee answers `{pub}` (or `{status: off|dnd|busy|update}`), then the caller
+ *    sends `{pub}`, which must match its commitment: neither side, nor anyone in between, can pick a key to get a
+ *    certain code. Both derive the secret and code (see [IntercomCrypto]), then the callee sends `accept` or `decline`
+ *    once someone taps.
+ *  - `{kind: call|announce, id, name, nonce, ping}`: the callee answers `{nonce, proof, ping}` (or `{status: unpaired}`), the
  *    caller answers `{proof}`. Then the callee says `ringing`, `listening` (announcement), `busy`, `dnd` or `off`,
  *    and `answer` or `decline` for a call. After that both sides send AES-GCM sealed 20 ms frames of 16 kHz mono
  *    PCM16 while their mic is on (held or locked). Closing the socket ends it. Both sides can talk at once.
@@ -176,10 +178,25 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
 
     /** Starts or stops each half to match the settings. Safe to call often. */
     fun apply(call: Boolean, receive: Boolean) {
-        if (call && browsing == null) browsing = io.launch { browse() }
+        if (call && browsing == null) browsing = io.launch { keepUp("finding tablets") { browse() } }
         if (!call) { browsing?.cancel(); browsing = null; _peers.value = emptyList() }
-        if (receive && receiving == null) receiving = io.launch { launch { beacon() }; serve() }
+        if (receive && receiving == null) receiving = io.launch { launch { keepUp("beacon") { beacon() } }; keepUp("receiving calls") { serve() } }
         if (!receive) { receiving?.cancel(); receiving = null }
+    }
+
+    /**
+     * Runs [work] until cancelled, starting it again after an error. After a restart of the activity the port can still
+     * be taken for up to 2 s, until the old one's accept() times out.
+     */
+    private suspend fun keepUp(what: String, work: suspend () -> Unit) {
+        var last = ""
+        while (true) {
+            try { work() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                if ("$e" != last) AppLog.w(TAG, "$what stopped, trying again: $e") // once, not every 2 s
+                last = "$e"
+            }
+            delay(2_000)
+        }
     }
 
     fun pairs() = parsePairs(settings.intercomPairs)
@@ -189,8 +206,10 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
         settings.intercomPairs = o.put(peerId, JSONObject().put("name", name).put("key", key.hex())).toString()
     }
 
-    /** When each tablet last asked to pair, so a declined one can't keep popping up the request. */
-    private val pairAsked = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** When a tablet last asked to pair, so nobody can keep the request popping up. One time for all: ids are free to make up. */
+    @Volatile private var pairAsked = 0L
+    /** Connections being answered or in a call; see [serve]. */
+    private val answering = java.util.concurrent.CopyOnWriteArrayList<Socket>()
 
     fun dnd() = dndAt(settings.intercomDnd, settings.intercomDndFrom, settings.intercomDndTo, Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
 
@@ -219,9 +238,15 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
                 if (gen.get() != my) { s.close(); return@runCatching null }
                 sockets = listOf(s)
                 val keys = IntercomCrypto.newKeyPair()
-                send(s, JSONObject().put("kind", "pair").put("id", id).put("name", settings.intercomName).put("pub", keys.public.encoded.hex()))
-                val reply = JSONObject(readLine(s.getInputStream()) ?: return@runCatching "Couldn't reach ${peer.name}.")
-                if (!reply.has("pub")) return@runCatching "${peer.name} is busy."
+                val pub = keys.public.encoded
+                send(s, JSONObject().put("kind", "pair").put("id", id).put("name", settings.intercomName).put("commit", IntercomCrypto.commit(pub).hex()))
+                val reply = JSONObject(readLine(s.getInputStream()) ?: return@runCatching "Couldn't pair with ${peer.name}. Both tablets need the latest LightHA.")
+                if (!reply.has("pub")) return@runCatching when (reply.optString("status")) {
+                    "off" -> "${peer.name} isn't accepting pairing requests (Settings > Intercom)."
+                    "dnd" -> "${peer.name} is on Do not disturb."
+                    else -> "${peer.name} is busy."
+                }
+                send(s, JSONObject().put("pub", pub.hex()))
                 val secret = IntercomCrypto.agree(keys, reply.getString("pub").unhex())
                 _state.update { it?.copy(note = "Waiting for ${peer.name} to accept. Check both screens show this code.", code = IntercomCrypto.pairCode(secret)) }
                 when (readLine(s.getInputStream())) {
@@ -333,7 +358,7 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
             s.connect(InetSocketAddress(peer.host, peer.port), 3_000)
             s.soTimeout = RING_MS
             val mine = IntercomCrypto.nonce()
-            send(s, JSONObject().put("kind", kind).put("id", id).put("name", settings.intercomName).put("nonce", mine.hex()))
+            send(s, JSONObject().put("kind", kind).put("id", id).put("name", settings.intercomName).put("nonce", mine.hex()).put("ping", true))
             val r = JSONObject(readLine(s.getInputStream()) ?: throw Refused("${peer.name} hung up."))
             if (r.optString("status") == "unpaired") throw Refused("${peer.name} removed this tablet. Pair again.")
             val theirs = r.getString("nonce").unhex()
@@ -341,7 +366,7 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
                 throw Refused("${peer.name} couldn't prove it's the tablet you paired with.")
             }
             send(s, JSONObject().put("proof", IntercomCrypto.proof(key, "caller", mine, theirs).hex()))
-            return s to AudioSession(IntercomCrypto.sessionKey(key, mine, theirs), caller = true)
+            return s to AudioSession(IntercomCrypto.sessionKey(key, mine, theirs), caller = true, pings = r.optBoolean("ping"))
         } catch (e: Exception) {
             s.close()
             throw e
@@ -395,26 +420,30 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
         server.soTimeout = 2_000
         while (coroutineContext.isActive) {
             val s = try { server.accept() } catch (_: SocketTimeoutException) { continue }
-            io.launch { runCatching { incoming(s) }.onFailure { runCatching { s.close() } } }
+            // Nobody on the network gets to use up the threads or keep the others out.
+            val open = answering.filter { !it.isClosed }
+            if (open.size >= MAX_ANSWERING || open.count { it.inetAddress == s.inetAddress } >= MAX_PER_TABLET) { runCatching { s.close() }; continue }
+            answering += s
+            io.launch { try { runCatching { incoming(s) }.onFailure { runCatching { s.close() } } } finally { answering -= s } }
         }
     }
 
     private suspend fun incoming(s: Socket) {
         s.soTimeout = 5_000
-        val hello = JSONObject(readLine(s.getInputStream()) ?: "")
+        val hello = JSONObject(readLine(s.getInputStream(), HELLO_MS) ?: "")
         val from = hello.getString("id")
         val name = hello.optString("name").take(40).ifEmpty { "A tablet" }
-        if (hello.optString("kind") == "pair") return pairRequest(s, from, name, hello.getString("pub").unhex())
+        if (hello.optString("kind") == "pair") return pairRequest(s, from, name, hello)
 
         // Unpaired tablets are told so and nothing else: no ring, no Do not disturb, no state.
         val key = pairs()[from]?.key
         if (key == null) { send(s, JSONObject().put("status", "unpaired")); s.close(); return }
         val theirs = hello.getString("nonce").unhex()
         val mine = IntercomCrypto.nonce()
-        send(s, JSONObject().put("nonce", mine.hex()).put("proof", IntercomCrypto.proof(key, "callee", theirs, mine).hex()))
-        val proof = JSONObject(readLine(s.getInputStream()) ?: "").getString("proof").unhex()
+        send(s, JSONObject().put("nonce", mine.hex()).put("proof", IntercomCrypto.proof(key, "callee", theirs, mine).hex()).put("ping", true))
+        val proof = JSONObject(readLine(s.getInputStream(), HELLO_MS) ?: "").getString("proof").unhex()
         if (!IntercomCrypto.same(proof, IntercomCrypto.proof(key, "caller", theirs, mine))) { AppLog.w(TAG, "bad proof from $name"); s.close(); return }
-        val session = AudioSession(IntercomCrypto.sessionKey(key, theirs, mine), caller = false)
+        val session = AudioSession(IntercomCrypto.sessionKey(key, theirs, mine), caller = false, pings = hello.optBoolean("ping"))
 
         val announcing = hello.optString("kind") == "announce"
         val refuse = when {
@@ -473,13 +502,27 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
     }
 
     /** Someone asked to pair. Shows the code and waits for Accept; nothing is saved unless it's tapped. */
-    private suspend fun pairRequest(s: Socket, from: String, name: String, theirPub: ByteArray) {
-        val now = System.currentTimeMillis()
-        val last = pairAsked.put(from, now)
-        if (!idle() || busy() || (last != null && now - last < 30_000)) { send(s, JSONObject().put("status", "busy")); s.close(); return }
+    private suspend fun pairRequest(s: Socket, from: String, name: String, hello: JSONObject) {
+        val now = SystemClock.elapsedRealtime()
+        val refuse = when {
+            !settings.intercomPairing -> "off"
+            dnd() -> "dnd"
+            !hello.has("commit") -> "update" // a LightHA from before the commitment: its code could be forged
+            !idle() || busy() || (pairAsked != 0L && now - pairAsked < 30_000) -> "busy"
+            else -> null
+        }
+        if (refuse != null) {
+            if (refuse == "update") AppLog.w(TAG, "$name needs a newer LightHA to pair")
+            send(s, JSONObject().put("status", refuse)); s.close(); return
+        }
         val keys = IntercomCrypto.newKeyPair()
-        val secret = IntercomCrypto.agree(keys, theirPub)
         send(s, JSONObject().put("pub", keys.public.encoded.hex()))
+        // Only now does the other side show its key, and it has to be the one it committed to before seeing ours.
+        val theirPub = JSONObject(readLine(s.getInputStream(), HELLO_MS) ?: "").getString("pub").unhex()
+        if (!IntercomCrypto.same(IntercomCrypto.commit(theirPub), hello.getString("commit").unhex())) { AppLog.w(TAG, "$name changed its pairing key"); s.close(); return }
+        val secret = IntercomCrypto.agree(keys, theirPub)
+        if (!idle() || busy()) { s.close(); return } // something else came up meanwhile
+        pairAsked = now
         val my = gen.incrementAndGet()
         sockets = listOf(s)
         _state.value = CallState(CallPhase.PAIRING, name, "wants to pair with this tablet. Accept only if both screens show this code.", code = IntercomCrypto.pairCode(secret))
@@ -487,6 +530,7 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
         val outcome = runCatching {
             if (!waitForTap(s, PAIR_MS) { _, _ -> false }) return@runCatching "Pairing with $name timed out."
             savePair(from, name, IntercomCrypto.pairKey(secret))
+            pairAsked = 0 // someone here wanted it: the next tablet can ask right away
             s.getOutputStream().write("accept\n".toByteArray())
             "Paired with $name."
         }
@@ -523,11 +567,27 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
 
     /**
      * Plays what comes in ([play]) and sends the mic, sealed per call, to every socket while the talk button is held,
-     * until each socket closes or hangup() closes them.
+     * until each socket closes or hangup() closes them. With a tablet that does the same ([AudioSession.pings]) a silent
+     * frame goes out every few seconds, so one that vanished (Wi-Fi, power) ends the call instead of leaving it up.
      */
     @SuppressLint("MissingPermission") // canTalk() checks it
     private suspend fun live(calls: List<Pair<Socket, AudioSession>>, play: Boolean) = withContext(Dispatchers.IO) {
         val outs = calls.map { (s, session) -> s.getOutputStream() to session }.toMutableList()
+        calls.forEach { (s, session) -> if (session.pings) s.soTimeout = GONE_MS }
+        var sentAt = SystemClock.elapsedRealtime() // guarded by outs
+        val pinger = launch {
+            val silence = ByteArray(FRAME)
+            while (isActive) {
+                delay(PING_MS / 5)
+                synchronized(outs) {
+                    // Only in a pause: between frames of speech it would be heard as a gap.
+                    if (SystemClock.elapsedRealtime() - sentAt >= PING_MS) {
+                        sentAt = SystemClock.elapsedRealtime()
+                        outs.removeAll { (o, session) -> session.pings && runCatching { o.write(session.seal(silence)) }.isFailure }
+                    }
+                }
+            }
+        }
         val track = if (!play) null else AudioTrack(
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
             AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(),
@@ -545,10 +605,13 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
                     var got = 0
                     while (got < FRAME) {
                         val n = mic.read(frame, got, FRAME - got)
-                        if (n < 0) { settings.micBroken = true; _state.update { it?.copy(canTalk = false) }; return@launch } // see Settings.micBroken
+                        if (n < 0) { micFault(settings); _state.update { it?.copy(canTalk = false) }; return@launch } // see Settings.micBroken
                         got += n
                     }
-                    if (talking) outs.removeAll { (o, session) -> runCatching { o.write(session.seal(frame)) }.isFailure }
+                    if (talking) synchronized(outs) {
+                        sentAt = SystemClock.elapsedRealtime()
+                        outs.removeAll { (o, session) -> runCatching { o.write(session.seal(frame)) }.isFailure }
+                    }
                 }
             } catch (e: Exception) {
                 AppLog.w(TAG, "mic: $e")
@@ -569,18 +632,21 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
                             track?.write(pcm, 0, pcm.size)
                         }
                     }
+                    runCatching { s.close() } // a write stuck on a tablet that's gone would keep the mic open
                 }
             }.joinAll()
         } finally {
+            pinger.cancelAndJoin()
             sender?.cancelAndJoin()
             track?.release()
         }
     }
 
-    /** One `\n`-ended line, read a byte at a time so nothing after it is swallowed. null at end of stream. */
-    private fun readLine(input: InputStream): String? {
+    /** One `\n`-ended line, read a byte at a time so nothing after it is swallowed. null at end of stream, or when it takes over [limitMs]. */
+    private fun readLine(input: InputStream, limitMs: Long = Long.MAX_VALUE): String? {
         val b = ByteArrayOutputStream()
-        while (b.size() < 1_000) {
+        val start = SystemClock.elapsedRealtime()
+        while (b.size() < 1_000 && SystemClock.elapsedRealtime() - start < limitMs) {
             val c = input.read()
             if (c < 0) return null
             if (c == '\n'.code) return b.toString("UTF-8")
@@ -599,6 +665,11 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
         private const val PAIR_MS = 60_000
         private const val AUTO_ANSWER_MS = 3_000L
         private const val PEER_TTL_MS = 10_000L
+        private const val HELLO_MS = 5_000L
+        private const val MAX_ANSWERING = 8
+        private const val MAX_PER_TABLET = 3
+        private const val PING_MS = 5_000L
+        private const val GONE_MS = 16_000 // three pings missed
     }
 }
 

@@ -510,6 +510,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     Text("Listens on the tablet itself. No audio leaves it until the wake word is heard. The mic in the header turns amber while it's listening. Try Low if a TV sets it off.", color = TextDim, fontSize = 13.sp)
                 }
                 if (settings.voiceButton || settings.wakeWord.isNotEmpty()) {
+                    Toggle("Try again after a microphone error", settings.micRetry) { settings.micRetry = it }
+                    Text("The microphone only switches off if it fails 3 times in 10 minutes. Turn this off if using the mic makes the tablet's sound stop working: then the first error switches it off. On by default.", color = TextDim, fontSize = 13.sp)
                     var pipelines by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
                     var preferred by remember { mutableStateOf("") }
                     var satSelect by remember { mutableStateOf<String?>(null) } // set once HA has added the satellite
@@ -560,6 +562,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 if (settings.finishedSpeakingOn) {
                     Choices(listOf(1 to "Relaxed", 0 to "Regular", -1 to "Aggressive"), settings.finishedSpeaking) { settings.finishedSpeaking = it }
                     Text("Relaxed waits longer for you to finish, so you can pause mid-sentence. Regular is Home Assistant's own timing, as before. Aggressive answers sooner but may cut you off.", color = TextDim, fontSize = 13.sp)
+                    if (settings.espSatellite) Text("In satellite mode this also sets Finished speaking detection on the tablet's device page in Home Assistant.", color = TextDim, fontSize = 13.sp)
                     if (settings.finishedSpeaking != 0) Text("With Home Assistant's Next-generation voice (Labs), choose Regular so Home Assistant's improved detection is used.", color = TextDim, fontSize = 13.sp)
                 }
                 Toggle("Ignore distant voices", settings.ignoreDistantVoices) { settings.ignoreDistantVoices = it }
@@ -582,13 +585,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
 
             if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Conversation") {
                 Toggle("Show replies as they're written", settings.liveReplyText) { settings.liveReplyText = it }
-                Text("AI assistants' answers appear word by word instead of all at once.", color = TextDim, fontSize = 13.sp)
+                Text("AI assistants' answers appear word by word instead of all at once." + if (settings.espSatellite) " Not in satellite mode: Home Assistant only sends satellites the finished answer." else "", color = TextDim, fontSize = 13.sp)
                 Toggle("Speak long answers sooner", settings.speakEarly) { settings.speakEarly = it }
                 Text("Starts talking while a long AI answer is still being written. Turn off if replies sound choppy.", color = TextDim, fontSize = 13.sp)
                 Toggle("Listen for follow-up answers", settings.followUps) { settings.followUps = it }
                 Text("When Home Assistant asks you something back, the tablet listens again without the wake word.", color = TextDim, fontSize = 13.sp)
                 Toggle("Only one tablet answers", settings.oneTabletAnswers) { settings.oneTabletAnswers = it }
-                Text("If several tablets hear the wake word, only the first one responds.", color = TextDim, fontSize = 13.sp)
+                Text("If several tablets hear the same wake word, only the first to reach Home Assistant responds. Always on while Home Assistant double-checks the wake word.", color = TextDim, fontSize = 13.sp)
                 Toggle("Say \"stop\" to cut off a reply or a ringing timer", settings.stopWord) { settings.stopWord = it }
                 Text("Listens for the word stop only while the tablet is talking or a timer is ringing, as the Voice Preview Edition does.", color = TextDim, fontSize = 13.sp)
                 if (settings.wakeWord.isNotEmpty()) {
@@ -615,6 +618,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 if (settings.espSatellite) {
                     Toggle("Keep connected in the background", settings.espKeepConnected) { settings.espKeepConnected = it }
                     Text("Stays connected to Home Assistant while another app is in front, with a notification in the status bar. Uses a little more battery.", color = TextDim, fontSize = 13.sp)
+                    Toggle("Only use an encrypted connection", settings.espRequireKey) { settings.espRequireKey = it }
+                    Text("Until Home Assistant has set up encryption, voice uses the normal connection, and announcements, timers and media sent to the satellite are ignored. This stops another device on your network from posing as Home Assistant. Turn it off only if it stays on \"Not encrypted yet\", as with older Home Assistant versions. On by default.", color = TextDim, fontSize = 13.sp)
                     Toggle("Let Home Assistant double-check the wake word", settings.espWakeVerify) { settings.espWakeVerify = it }
                     Text("Sends the second before the wake word to Home Assistant so it can confirm it. Needs Next-generation voice (Labs) and a wake word it supports; otherwise nothing changes.", color = TextDim, fontSize = 13.sp)
                     Toggle("Show a mute switch in Home Assistant", settings.espMuteSwitch) { settings.espMuteSwitch = it }
@@ -674,6 +679,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Receive calls", settings.intercomReceive) { on -> if (on) withMic { settings.intercomReceive = true } else settings.intercomReceive = false }
                 if (settings.intercomReceive) {
                     Toggle("Hear announcements", settings.intercomAnnouncements) { settings.intercomAnnouncements = it }
+                    Toggle("Accept pairing requests", settings.intercomPairing) { settings.intercomPairing = it }
+                    Text("Lets a new tablet ask to pair, which wakes this screen. Turn it off once your tablets are paired; they keep working. Never asks during Do not disturb. On by default.", color = TextDim, fontSize = 13.sp)
                     Toggle("Answer automatically", settings.intercomAutoAnswer) { settings.intercomAutoAnswer = it }
                     if (settings.intercomAutoAnswer) Text(
                         "Chimes, counts down 3 seconds with Decline on screen, then the caller is heard. Nothing is sent from here until the talk button is held.",
@@ -787,6 +794,10 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     }
                     if (settings.pin.isEmpty()) OutlinedButton(onClick = { settingPin = true }) { Text("Set PIN") }
                     else OutlinedButton(onClick = { settings.pin = "" }) { Text("Remove") }
+                }
+                if (settings.pin.isNotEmpty()) {
+                    Toggle("Close settings when left open", settings.closeSettingsIdle) { settings.closeSettingsIdle = it }
+                    Text("Goes back to the dashboard after 5 minutes without a touch, so the next person needs the PIN. On by default.", color = TextDim, fontSize = 13.sp)
                 }
                 if (settingPin) PinDialog(title = "Choose a PIN", onDismiss = { settingPin = false }) { settings.pin = it; settingPin = false; true }
             }

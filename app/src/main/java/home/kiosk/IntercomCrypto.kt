@@ -38,6 +38,9 @@ object IntercomCrypto {
 
     fun pairKey(secret: ByteArray) = sha256("lightha-pair-key".toByteArray() + secret)
 
+    /** Fixes the pairing tablet's public key before it sees the other's; see [Intercom]'s wire notes. */
+    fun commit(pub: ByteArray) = sha256("lightha-pair-commit".toByteArray() + pub)
+
     /** Six digits both screens show while pairing, e.g. "482 913". */
     fun pairCode(secret: ByteArray): String {
         val h = sha256("lightha-pair-code".toByteArray() + secret)
@@ -58,9 +61,10 @@ object IntercomCrypto {
 
 /**
  * One call's encrypted audio. Each direction counts its own frames; the counter is the GCM nonce, so a frame
- * dropped, reordered or replayed fails to open. [caller] picks which direction is ours.
+ * dropped, reordered or replayed fails to open. [caller] picks which direction is ours. [pings]: the other tablet sends
+ * silent frames while nobody talks, and expects ours.
  */
-class AudioSession(key: ByteArray, caller: Boolean) {
+class AudioSession(key: ByteArray, caller: Boolean, val pings: Boolean = false) {
     private val secret = SecretKeySpec(key, "AES")
     private val sendDir: Byte = if (caller) 0 else 1
     private val recvDir: Byte = if (caller) 1 else 0

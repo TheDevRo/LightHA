@@ -459,7 +459,7 @@ class Voice(
                     while (_state.value?.phase == VoicePhase.LISTENING && SystemClock.elapsedRealtime() < until) {
                         if (handler < 0 && SystemClock.elapsedRealtime() > recordedAt + 5_000) break // HA never started the run
                         val n = rec.read(pcm, 0, pcm.size)
-                        if (n < 0) { settings.micBroken = true; break } // audio service died; see Settings.micBroken
+                        if (n < 0) { micFault(settings); break } // audio service died; see Settings.micBroken
                         if (n > 0) {
                             boost(pcm, n, tenths) // before the gate, so everything downstream hears it
                             // Chunks heard before the run started take this same path (gate, level, end of speech) and
@@ -550,7 +550,9 @@ class Voice(
         var replied = false
         try {
             // Socket writes can't happen on the main thread.
-            val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase, wake, conversation) }
+            // Without the phrase HA can't tell that another tablet heard the same word, unless [wake] names it too.
+            val phrase = wakePhrase.takeIf { settings.oneTabletAnswers }
+            val r = withContext(Dispatchers.IO) { sat.startRun(phrase, wake, conversation, settings.noiseSuppression.coerceIn(0, 4)) }
             if (r == null) { mic.freeMic(); fail("Home Assistant didn't start listening."); return "" } // the mic must be free while the error lingers
             run = r
             cap?.let { it.mode = settings.micMode; it.boost = settings.micBoost; it.effects = mic.effectNames() }
@@ -565,7 +567,7 @@ class Voice(
                             else -> {
                                 espEventToWs(e)?.let { ws ->
                                     noteEvent(cap, ws)
-                                    _state.update { it?.let { s -> voiceStep(s, ws) } }
+                                    _state.update { it?.let { s -> voiceStep(s, ws, early = settings.speakEarly) } }
                                     cap?.last = _state.value
                                 }
                                 if (e.type == EspEvent.STT_VAD_END || e.type == EspEvent.STT_END) heardEnd.set(true)
@@ -600,7 +602,7 @@ class Voice(
                         val until = SystemClock.elapsedRealtime() + 15_000
                         while (!heardEnd.get() && _state.value?.phase == VoicePhase.LISTENING && SystemClock.elapsedRealtime() < until) {
                             val n = mic.read(pcm, 0, pcm.size)
-                            if (n < 0) { settings.micBroken = true; break } // audio service died; see Settings.micBroken
+                            if (n < 0) { micFault(settings); break } // audio service died; see Settings.micBroken
                             if (n > 0) {
                                 boost(pcm, n, tenths)
                                 gate?.pass(pcm, n)

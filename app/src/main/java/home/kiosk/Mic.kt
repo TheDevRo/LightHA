@@ -79,6 +79,23 @@ fun openVoiceMic(settings: Settings, audio: AudioManager?, bufferBytes: Int): Au
     return mic
 }
 
+/** Counts mic errors: [add] is true on the third within ten minutes, when it isn't a hiccup any more. */
+class MicFaults {
+    private val times = ArrayDeque<Long>()
+    @Synchronized fun add(now: Long): Boolean {
+        times.addLast(now)
+        while (now - times.first() > 10 * 60_000L) times.removeFirst()
+        return (times.size >= 3).also { if (it) times.clear() }
+    }
+}
+
+private val micFaults = MicFaults()
+
+/** A mic read failed. Switches the mic off ([Settings.micBroken]) if it keeps happening, or at once without [Settings.micRetry]. */
+fun micFault(settings: Settings) {
+    if (!settings.micRetry || micFaults.add(SystemClock.elapsedRealtime())) settings.micBroken = true
+}
+
 /** Releases a mic from [openVoiceMic] and its effects; harmless twice. */
 fun AudioRecord.freeMic() {
     attached.remove(this)?.effects?.forEach { runCatching { it.release() } }

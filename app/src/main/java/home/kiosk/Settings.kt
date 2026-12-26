@@ -77,6 +77,8 @@ class Settings(private val prefs: SharedPreferences) {
      * capture). Keeps the mic closed across restarts until a wake word or the Assist button is chosen again.
      */
     var micBroken by bool("mic_broken", false)
+    /** Try the mic again after an error, and only set [micBroken] when it keeps failing; off = the first error sets it. See [micFault]. */
+    var micRetry by bool("mic_retry", true)
     /** The Developer page row in Settings (logs, recordings, mic tests). */
     var showDeveloper by bool("show_developer", false)
     /** Save the audio sent to HA for the last [recordingsKept] commands; see [Recordings]. */
@@ -140,6 +142,8 @@ class Settings(private val prefs: SharedPreferences) {
     var espMediaPlayer by bool("esp_media_player", false)
     /** The satellite's Noise encryption key as base64: HA hands it over by itself when it adds the tablet. Empty = not encrypted yet. Only "Reset encryption" clears it, turning the satellite off doesn't. */
     var espNoiseKey by string("esp_noise_key", "")
+    /** Only send voice to, and take commands from, a connection that proved it holds [espNoiseKey]. Until then turns use the normal path. */
+    var espRequireKey by bool("esp_require_key", true)
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */
     var assistantCharacter by bool("assistant_character", false)
     /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE], [ASSISTANT_ORB] or [ASSISTANT_SPIRIT]. */
@@ -166,6 +170,8 @@ class Settings(private val prefs: SharedPreferences) {
     var intercomReceive by bool("intercom_receive", false)
     /** Hear Announce to all from other tablets (needs [intercomReceive]). */
     var intercomAnnouncements by bool("intercom_announcements", true)
+    /** Let new tablets ask to pair with this one (never during Do not disturb). Tablets already paired aren't affected. */
+    var intercomPairing by bool("intercom_pairing", true)
     /** Answer calls after a chime and a 3 second countdown. The mic still only sends while Talk is held. */
     var intercomAutoAnswer by bool("intercom_auto_answer", false)
     /** Do not disturb: 0 off, 1 on, 2 scheduled from [intercomDndFrom] to [intercomDndTo] o'clock. See [dndAt]. */
@@ -207,6 +213,8 @@ class Settings(private val prefs: SharedPreferences) {
     var detailedBadges by bool("detailed_badges", true)
     /** Empty = no PIN. */
     var pin by string("pin", "")
+    /** With a PIN set, close Settings and the edit sheet after 5 minutes without a touch. */
+    var closeSettingsIdle by bool("close_settings_idle", true)
     private var hidden by string("hidden_views", "")
     var lastView by string("last_view", "")
     /** Draw a card's `features` (quick controls under tiles, thermostats, humidifiers). */

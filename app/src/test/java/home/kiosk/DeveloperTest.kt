@@ -89,6 +89,16 @@ class DeveloperTest {
         assertArrayEquals(shortArrayOf(20, 10), partial)
     }
 
+    @Test fun theMicIsOnlyGivenUpOnAfterThreeErrorsCloseTogether() {
+        val f = MicFaults()
+        val minute = 60_000L
+        assertFalse(f.add(0)); assertFalse(f.add(minute))
+        assertFalse(f.add(11 * minute + 1)) // the first two are too old to count
+        assertFalse(f.add(12 * minute))
+        assertEquals(true, f.add(13 * minute))
+        assertFalse(f.add(14 * minute)) // counting starts over once the mic is switched back on
+    }
+
     @Test fun boostLabelsReadNaturally() {
         assertEquals("1×", micBoostLabel(10)); assertEquals("1.5×", micBoostLabel(15)); assertEquals("4×", micBoostLabel(40))
         assertFalse(micBoostLabel(20).contains("."))

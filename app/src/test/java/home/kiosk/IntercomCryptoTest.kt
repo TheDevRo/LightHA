@@ -21,6 +21,13 @@ class IntercomCryptoTest {
         assertNotEquals(IntercomCrypto.pairCode(IntercomCrypto.agree(a, m.public.encoded)), IntercomCrypto.pairCode(IntercomCrypto.agree(b, m.public.encoded)))
     }
 
+    @Test fun pairingKeyIsFixedByItsCommitment() {
+        val a = IntercomCrypto.newKeyPair().public.encoded
+        val b = IntercomCrypto.newKeyPair().public.encoded
+        assertTrue(IntercomCrypto.same(IntercomCrypto.commit(a), IntercomCrypto.commit(a)))
+        assertFalse(IntercomCrypto.same(IntercomCrypto.commit(a), IntercomCrypto.commit(b)))
+    }
+
     @Test fun wrongKeyFailsProof() {
         val key = ByteArray(32) { 1 }
         val other = ByteArray(32) { 2 }
