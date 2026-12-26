@@ -417,10 +417,12 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 // Set with adb (dpm set-device-owner); this is the only way back out short of a factory reset.
                 if (owner) Toggle("Install without asking (device owner)", true) { Updater.releaseOwner(context); owner = Updater.silent(context) }
                 Text(
-                    if (owner) "Checks GitHub every 6 hours and installs new releases without asking (LightHA is device owner). Home Assistant can also start a check with command_update."
+                    if (owner) "Checks ${if (settings.updateFromHa) "Home Assistant" else "GitHub"} every 6 hours and installs new releases without asking (LightHA is device owner). Home Assistant can also start a check with command_update."
                     else "Home Assistant can start a check with command_update; Android asks before installing. For tablets too old for Obtainium.",
                     color = TextDim, fontSize = 13.sp,
                 )
+                Toggle("Get updates from Home Assistant", settings.updateFromHa) { settings.updateFromHa = it }
+                Text("Home Assistant downloads LightHA from GitHub and passes it on, so this tablet needs no internet for updates. Needs the LightHA Manager integration, version 0.3.0 or newer. Off by default.", color = TextDim, fontSize = 13.sp)
                 var checking by remember { mutableStateOf(false) }
                 var checkResult by remember { mutableStateOf("") }
                 val checkScope = rememberCoroutineScope()
@@ -429,7 +431,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     onClick = {
                         checking = true; checkResult = "Checking..."
                         checkScope.launch {
-                            checkResult = runCatching { Updater.update(context) }.getOrElse { "failed: ${it.message ?: it}" }
+                            checkResult = runCatching { Updater.update(context, settings, ha) }.getOrElse { "failed: ${it.message ?: it}" }
                             checking = false
                         }
                     },

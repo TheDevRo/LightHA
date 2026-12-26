@@ -188,15 +188,14 @@ class MainActivity : ComponentActivity() {
         settings = Settings(prefs)
         themeSettings = settings
         applyWindow()
+        val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         // Device owner installs without asking, so keep up with releases on our own. Others update from HA (command_update) or Obtainium.
         if (Updater.silent(this)) lifecycleScope.launch {
             while (true) {
-                AppLog.i("Updater", if (settings.selfUpdate) "checked: " + runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" } else "skipped: Update LightHA by itself is off")
+                if (settings.selfUpdate) update() else AppLog.i("Updater", "skipped: Update LightHA by itself is off")
                 delay(6 * 3_600_000L)
             }
         }
-
-        val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
         val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }, audio = getSystemService(AUDIO_SERVICE) as? AudioManager, recordingsDir = java.io.File(filesDir, "recordings")).also { this.voice = it }
         // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
@@ -426,7 +425,7 @@ class MainActivity : ComponentActivity() {
                 if (report == null && !shared) return@collectLatest
                 delay(1_000) // several changes at once are one report
                 val event = (report?.let(::JSONObject) ?: JSONObject().put("settings", JSONArray())).put("device_id", device).put("name", name).put("version", BuildConfig.VERSION_NAME)
-                    .put("managed", report != null).put("applied", haRequest)
+                    .put("managed", report != null).put("applied", haRequest).put("update", updateStatus)
                 try { mobile?.fireEvent("lightha_settings", event); shared = report != null }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { AppLog.w("MobileApp", "couldn't report settings: $e") }
@@ -545,6 +544,16 @@ class MainActivity : ComponentActivity() {
     private val settingsAsked = MutableStateFlow(0)
     /** The last change from HA that was carried out. HA keeps sending a change until it sees its id reported back. */
     private var haRequest = ""
+    /** How the last update went, for HA: "downloading", then what [Updater.update] said. */
+    private var updateStatus = ""
+
+    private suspend fun update() {
+        val ha = ha ?: return
+        updateStatus = "downloading"; settingsAsked.value++
+        updateStatus = runCatching { Updater.update(this, settings, ha) }.getOrElse { "failed: ${it.message ?: it}" }
+        AppLog.i("Updater", updateStatus)
+        settingsAsked.value++
+    }
 
     private fun onPush(message: String, data: JSONObject) {
         if (settings.haManaged) when (message) {
@@ -557,8 +566,11 @@ class MainActivity : ComponentActivity() {
                         val before = settings.intercomPairs
                         settings.intercomPairs = withContext(Dispatchers.Default) { pairsFromHa(before, data, IntercomCrypto.load(settings.intercomKey), settings.intercomId) }
                     }
-                    haRequest = data.optString("request")
+                    val request = data.optString("request")
+                    val repeated = request == haRequest // HA sends a change again until it's confirmed
+                    haRequest = request
                     settingsAsked.value++ // so HA shows what's really set, also when nothing changed
+                    if (data.optBoolean("update") && settings.updateFromHa && !repeated) update()
                 }
                 return
             }
@@ -574,7 +586,7 @@ class MainActivity : ComponentActivity() {
             "command_launch_app" -> packageManager.getLaunchIntentForPackage(data.optString("package_name"))
                 ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: AppLog.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
             "command_reload" -> recreate()
-            "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { AppLog.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }) }
+            "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { update() }
             "TTS" -> { if (settings.announceWakesScreen) wakeScreen(); voice?.say(data.optString("tts_text"), settings.voicePipeline) }
             // As the Companion app: HA pauses or resumes the on-tablet wake word.
             "command_wake_word_detection" -> if (settings.remoteWakeControl) when (data.optString("command")) {
