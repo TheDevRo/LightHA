@@ -93,6 +93,7 @@ val MANAGED: List<Managed> = listOf(
     number("Do not disturb from (hour)", "Intercom", 0..23, Settings::intercomDndFrom),
     number("Do not disturb until (hour)", "Intercom", 0..23, Settings::intercomDndTo),
     flag("Update LightHA by itself", "This tablet", Settings::selfUpdate),
+    flag("Get updates from Home Assistant", "This tablet", Settings::updateFromHa),
 )
 
 /** Every managed setting with its current value, for the `lightha_settings` event. */

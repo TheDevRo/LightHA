@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
@@ -150,13 +151,18 @@ class HaClient(private val baseUrl: String, @Volatile private var token: String,
         }
 
     /** Authenticated REST GET against HA (calendars and other endpoints the WebSocket API lacks). */
-    suspend fun getJson(path: String): Any = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun getJson(path: String): Any = get(path) { b ->
+        val body = b.string()
+        if (body.trimStart().startsWith("[")) JSONArray(body) else JSONObject(body)
+    }
+
+    /** As [getJson] for any body. [waitSec] is how long HA may stay silent, for when it has to fetch something first. */
+    suspend fun <T> get(path: String, waitSec: Long = 10, read: (ResponseBody) -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         ensureToken()
         val req = Request.Builder().url(baseUrl.trimEnd('/') + path).header("Authorization", "Bearer $token").build()
-        http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("GET $path: HTTP ${r.code}")
-            val body = r.body!!.string()
-            if (body.trimStart().startsWith("[")) JSONArray(body) else JSONObject(body)
+        http.newBuilder().readTimeout(waitSec, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw HttpException(r.code, "GET $path: HTTP ${r.code}")
+            read(r.body!!)
         }
     }
 
