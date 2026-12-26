@@ -53,6 +53,8 @@ class Settings(private val prefs: SharedPreferences) {
     var autoBrightnessMax by float("auto_brightness_max", 1f)
     /** Report battery and camera motion to HA as a mobile_app device. */
     var reportSensors by bool("report_sensors", false)
+    /** Let HA read and change the settings in [MANAGED] (needs [reportSensors]). */
+    var haManaged by bool("ha_managed", false)
     /** Sensor ids the user allows to be reported to HA (comma-separated). Default: [REPORTABLE_SENSORS] except [OPT_IN_SENSORS]. */
     var reportedSensors by string("reported_sensors", REPORTABLE_SENSORS.map { it.first }.filter { it !in OPT_IN_SENSORS }.joinToString(","))
     fun allowsSensor(id: String) = sensorListed(reportedSensors, id)

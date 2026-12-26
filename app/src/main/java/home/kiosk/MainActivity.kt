@@ -406,6 +406,24 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+        // Tells HA this tablet's settings on connect, after every change, and when it asks (lightha_get_settings).
+        lifecycleScope.launch {
+            var shared = false
+            combine(ha.status, snapshotFlow { settings.reportSensors }, snapshotFlow { if (settings.haManaged) managedReport(settings).toString() else null },
+                snapshotFlow { settings.mobileDeviceId to settings.intercomName }, settingsAsked) { s, sensors, report, (device, name), asked ->
+                if (s == Status.CONNECTED && sensors) listOf(report, device, name, asked.toString()) else null
+            }.distinctUntilChanged().collectLatest { now ->
+                val (report, device, name) = now ?: return@collectLatest
+                if (report == null && !shared) return@collectLatest
+                delay(1_000) // several changes at once are one report
+                val event = JSONObject().put("device_id", device).put("name", name).put("version", BuildConfig.VERSION_NAME)
+                    .put("managed", report != null).put("settings", report?.let(::JSONArray) ?: JSONArray())
+                try { mobile?.fireEvent("lightha_settings", event); shared = report != null }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { AppLog.w("MobileApp", "couldn't report settings: $e") }
+            }
+        }
+
         // Running timers for the header. HA only pushes "finished", so ask after every voice turn (where timers are set
         // and cancelled), on connect and on finish, and once a minute while any run, in case one changed elsewhere.
         lifecycleScope.launch {
@@ -514,7 +532,19 @@ class MainActivity : ComponentActivity() {
     /** The view on screen, as its path or index, for the view sensor. */
     val view = MutableStateFlow("")
 
+    /** Bumped when HA asks for the settings again, e.g. after it restarted. */
+    private val settingsAsked = MutableStateFlow(0)
+
     private fun onPush(message: String, data: JSONObject) {
+        if (settings.haManaged) when (message) {
+            "lightha_get_settings" -> { settingsAsked.value++; return }
+            "lightha_set_settings" -> {
+                val refused = applyManaged(settings, data.optJSONObject("settings") ?: JSONObject())
+                if (refused.isNotEmpty()) AppLog.w("MobileApp", "HA sent settings this tablet can't use: $refused")
+                settingsAsked.value++ // so HA shows what's really set, also when nothing changed
+                return
+            }
+        }
         // Named like the Companion app's commands, so automations written for it work here too.
         when (message) {
             "command_screen_on" -> { wakeScreen(); commands.tryEmit(message to data) }

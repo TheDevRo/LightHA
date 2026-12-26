@@ -444,6 +444,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     color = TextDim, fontSize = 13.sp,
                 )
                 if (settings.reportSensors) {
+                    Toggle("Let Home Assistant manage this tablet", settings.haManaged) { settings.haManaged = it }
+                    Text("Home Assistant can see and change this tablet's screen, appearance, voice and intercom settings. It can't change the Home Assistant login, the PIN, encryption or intercom pairings. Turn it on to manage several tablets from one place. Off by default.", color = TextDim, fontSize = 13.sp)
                     Text("Sensors to report", color = Color.White, fontSize = 15.sp)
                     REPORTABLE_SENSORS.chunked(2).forEach { pair ->
                         Row(Modifier.fillMaxWidth()) {
