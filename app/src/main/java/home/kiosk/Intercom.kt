@@ -574,11 +574,18 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
     private suspend fun live(calls: List<Pair<Socket, AudioSession>>, play: Boolean) = withContext(Dispatchers.IO) {
         val outs = calls.map { (s, session) -> s.getOutputStream() to session }.toMutableList()
         calls.forEach { (s, session) -> if (session.pings) s.soTimeout = GONE_MS }
+        var sentAt = SystemClock.elapsedRealtime() // guarded by outs
         val pinger = launch {
             val silence = ByteArray(FRAME)
             while (isActive) {
-                delay(PING_MS)
-                synchronized(outs) { outs.removeAll { (o, session) -> session.pings && runCatching { o.write(session.seal(silence)) }.isFailure } }
+                delay(PING_MS / 5)
+                synchronized(outs) {
+                    // Only in a pause: between frames of speech it would be heard as a gap.
+                    if (SystemClock.elapsedRealtime() - sentAt >= PING_MS) {
+                        sentAt = SystemClock.elapsedRealtime()
+                        outs.removeAll { (o, session) -> session.pings && runCatching { o.write(session.seal(silence)) }.isFailure }
+                    }
+                }
             }
         }
         val track = if (!play) null else AudioTrack(
@@ -601,7 +608,10 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
                         if (n < 0) { micFault(settings); _state.update { it?.copy(canTalk = false) }; return@launch } // see Settings.micBroken
                         got += n
                     }
-                    if (talking) synchronized(outs) { outs.removeAll { (o, session) -> runCatching { o.write(session.seal(frame)) }.isFailure } }
+                    if (talking) synchronized(outs) {
+                        sentAt = SystemClock.elapsedRealtime()
+                        outs.removeAll { (o, session) -> runCatching { o.write(session.seal(frame)) }.isFailure }
+                    }
                 }
             } catch (e: Exception) {
                 AppLog.w(TAG, "mic: $e")
