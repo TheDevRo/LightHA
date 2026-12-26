@@ -76,6 +76,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -141,6 +142,27 @@ fun parsePairs(json: String): Map<String, Paired> = runCatching {
     o.keys().asSequence().associateWith { id -> o.getJSONObject(id).let { Paired(id, it.getString("name"), it.getString("key").unhex()) } }
 }.getOrElse { emptyMap() }
 
+/** [json] (see [Settings.intercomPairs]) with this tablet added or replaced. */
+fun withPair(json: String, id: String, name: String, key: ByteArray): String =
+    runCatching { JSONObject(json) }.getOrElse { JSONObject() }.put(id, JSONObject().put("name", name).put("key", key.hex())).toString()
+
+/**
+ * [pairs] after Home Assistant's `{pair: [{id, name, key}], unpair: [id]}`, where key is the other tablet's public one.
+ * [keys] and [me] are this tablet's own. An entry that makes no sense is skipped.
+ */
+fun pairsFromHa(pairs: String, change: JSONObject, keys: java.security.KeyPair, me: String): String {
+    var now = runCatching { JSONObject(pairs) }.getOrElse { JSONObject() }.toString()
+    val add = change.optJSONArray("pair") ?: JSONArray()
+    for (i in 0 until add.length()) runCatching {
+        val o = add.getJSONObject(i)
+        val id = o.getString("id")
+        require(id.isNotEmpty() && id != me)
+        now = withPair(now, id, o.getString("name").take(40), IntercomCrypto.pairKey(IntercomCrypto.agree(keys, o.getString("key").unhex())))
+    }.onFailure { AppLog.w("Intercom", "HA sent a pairing this tablet can't use: $it") }
+    val drop = change.optJSONArray("unpair") ?: JSONArray()
+    return JSONObject(now).apply { for (i in 0 until drop.length()) remove(drop.optString(i)) }.toString()
+}
+
 /**
  * Tablet-to-tablet intercom on the LAN. Making and taking calls are separate switches: a tablet that only calls
  * never opens a port or announces itself, so nobody can reach it. Tablets see each other but only talk once paired:
@@ -202,8 +224,7 @@ class Intercom(private val context: Context, scope: CoroutineScope, private val 
     fun pairs() = parsePairs(settings.intercomPairs)
 
     private fun savePair(peerId: String, name: String, key: ByteArray) {
-        val o = runCatching { JSONObject(settings.intercomPairs) }.getOrElse { JSONObject() }
-        settings.intercomPairs = o.put(peerId, JSONObject().put("name", name).put("key", key.hex())).toString()
+        settings.intercomPairs = withPair(settings.intercomPairs, peerId, name, key)
     }
 
     /** When a tablet last asked to pair, so nobody can keep the request popping up. One time for all: ids are free to make up. */

@@ -6,6 +6,7 @@ import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
@@ -17,6 +18,8 @@ import javax.crypto.spec.SecretKeySpec
  * Intercom security, all from the platform (API 21+, no libraries):
  *  - Pairing: an ECDH (P-256) exchange gives both tablets the same secret without sending it. Both screens show a
  *    6-digit code from it; matching codes mean nobody sat in the middle. The pair key comes from the same secret.
+ *  - Pairing from Home Assistant: each tablet has a lasting key pair, HA passes the public halves around and both
+ *    derive the same pair key. HA and anyone listening never see a secret; HA is trusted to pass on the right keys.
  *  - Every call: each side proves it holds the pair key with an HMAC over fresh nonces from both sides, so an
  *    unpaired or spoofed tablet is refused and an old recording of a handshake can't be replayed.
  *  - Audio: AES-GCM per 20 ms frame with a per-call key and a counter nonce, so it can't be heard, altered or
@@ -34,6 +37,12 @@ object IntercomCrypto {
         init(mine.private)
         doPhase(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(theirs)), true)
         generateSecret()
+    }
+
+    /** A key pair as text for the settings, and back. */
+    fun save(keys: KeyPair) = keys.public.encoded.hex() + ":" + keys.private.encoded.hex()
+    fun load(saved: String): KeyPair = saved.split(":").let { (pub, priv) ->
+        KeyFactory.getInstance("EC").run { KeyPair(generatePublic(X509EncodedKeySpec(pub.unhex())), generatePrivate(PKCS8EncodedKeySpec(priv.unhex()))) }
     }
 
     fun pairKey(secret: ByteArray) = sha256("lightha-pair-key".toByteArray() + secret)
