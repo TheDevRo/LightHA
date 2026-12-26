@@ -43,7 +43,7 @@ private val SIZES = listOf(0 to "Small", 1 to "Medium", 2 to "Large")
 
 /**
  * What HA may manage. Left out on purpose: the HA address and login, the PIN and what guards it, encryption, this
- * switch itself, intercom pairings, and anything that needs a permission granted on the tablet.
+ * switch itself, and anything that needs a permission granted on the tablet.
  */
 val MANAGED: List<Managed> = listOf(
     flag("Keep screen on", "Screen", Settings::keepScreenOn),
@@ -102,6 +102,12 @@ fun managedReport(s: Settings) = JSONArray(MANAGED.map { m ->
         m.range?.let { put("min", it.first).put("max", it.last) }
     }
 })
+
+/** What HA needs to pair this tablet's intercom ([pairsFromHa]); null while it may not. [Settings.intercomKey]'s public half only. */
+fun intercomReport(s: Settings): JSONObject? {
+    if (!s.haPairing || s.intercomKey.isEmpty() || s.intercomId.isEmpty()) return null
+    return JSONObject().put("id", s.intercomId).put("key", s.intercomKey.substringBefore(":")).put("paired", JSONArray(parsePairs(s.intercomPairs).keys.sorted()))
+}
 
 /** Applies HA's `{key: value}` changes and returns the keys it couldn't: unknown, or a value that doesn't fit. */
 fun applyManaged(s: Settings, changes: JSONObject): List<String> =

@@ -9,7 +9,7 @@ class ManagedTest {
     @Test fun nothingSecretOrGuardingIsManaged() {
         val keys = MANAGED.map { it.key }
         assertEquals(keys.size, keys.toSet().size)
-        val never = setOf("haUrl", "haToken", "haRefresh", "haUser", "pin", "closeSettingsIdle", "allowTabletEditing", "haManaged",
+        val never = setOf("haUrl", "haToken", "haRefresh", "haUser", "pin", "closeSettingsIdle", "allowTabletEditing", "haManaged", "haPairing", "intercomKey", "intercomId",
             "espNoiseKey", "espRequireKey", "intercomPairs", "intercomPairing", "mobileWebhook", "keepRecordings", "micBroken")
         assertTrue(keys.none { it in never })
     }

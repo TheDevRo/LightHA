@@ -406,18 +406,27 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+        // The key pair HA pairs the intercom with, made once when it's first needed.
+        lifecycleScope.launch {
+            snapshotFlow { settings.haManaged && settings.haPairing && settings.intercomKey.isEmpty() }.collect { need ->
+                if (need) settings.intercomKey = withContext(Dispatchers.Default) { IntercomCrypto.save(IntercomCrypto.newKeyPair()) }
+            }
+        }
+
         // Tells HA this tablet's settings on connect, after every change, and when it asks (lightha_get_settings).
         lifecycleScope.launch {
             var shared = false
-            combine(ha.status, snapshotFlow { settings.reportSensors }, snapshotFlow { if (settings.haManaged) managedReport(settings).toString() else null },
+            combine(ha.status, snapshotFlow { settings.reportSensors }, snapshotFlow {
+                if (settings.haManaged) JSONObject().put("settings", managedReport(settings)).put("intercom", intercomReport(settings)).toString() else null
+            },
                 snapshotFlow { settings.mobileDeviceId to settings.intercomName }, settingsAsked) { s, sensors, report, (device, name), asked ->
                 if (s == Status.CONNECTED && sensors) listOf(report, device, name, asked.toString()) else null
             }.distinctUntilChanged().collectLatest { now ->
                 val (report, device, name) = now ?: return@collectLatest
                 if (report == null && !shared) return@collectLatest
                 delay(1_000) // several changes at once are one report
-                val event = JSONObject().put("device_id", device).put("name", name).put("version", BuildConfig.VERSION_NAME)
-                    .put("managed", report != null).put("settings", report?.let(::JSONArray) ?: JSONArray())
+                val event = (report?.let(::JSONObject) ?: JSONObject().put("settings", JSONArray())).put("device_id", device).put("name", name).put("version", BuildConfig.VERSION_NAME)
+                    .put("managed", report != null).put("applied", haRequest)
                 try { mobile?.fireEvent("lightha_settings", event); shared = report != null }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { AppLog.w("MobileApp", "couldn't report settings: $e") }
@@ -534,6 +543,8 @@ class MainActivity : ComponentActivity() {
 
     /** Bumped when HA asks for the settings again, e.g. after it restarted. */
     private val settingsAsked = MutableStateFlow(0)
+    /** The last change from HA that was carried out. HA keeps sending a change until it sees its id reported back. */
+    private var haRequest = ""
 
     private fun onPush(message: String, data: JSONObject) {
         if (settings.haManaged) when (message) {
@@ -541,7 +552,14 @@ class MainActivity : ComponentActivity() {
             "lightha_set_settings" -> {
                 val refused = applyManaged(settings, data.optJSONObject("settings") ?: JSONObject())
                 if (refused.isNotEmpty()) AppLog.w("MobileApp", "HA sent settings this tablet can't use: $refused")
-                settingsAsked.value++ // so HA shows what's really set, also when nothing changed
+                lifecycleScope.launch {
+                    if (settings.haPairing && settings.intercomKey.isNotEmpty() && (data.has("pair") || data.has("unpair"))) {
+                        val before = settings.intercomPairs
+                        settings.intercomPairs = withContext(Dispatchers.Default) { pairsFromHa(before, data, IntercomCrypto.load(settings.intercomKey), settings.intercomId) }
+                    }
+                    haRequest = data.optString("request")
+                    settingsAsked.value++ // so HA shows what's really set, also when nothing changed
+                }
                 return
             }
         }

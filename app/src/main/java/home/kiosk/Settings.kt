@@ -55,6 +55,8 @@ class Settings(private val prefs: SharedPreferences) {
     var reportSensors by bool("report_sensors", false)
     /** Let HA read and change the settings in [MANAGED] (needs [reportSensors]). */
     var haManaged by bool("ha_managed", false)
+    /** With [haManaged]: let HA pair and unpair this tablet's intercom with other tablets. */
+    var haPairing by bool("ha_pairing", true)
     /** Sensor ids the user allows to be reported to HA (comma-separated). Default: [REPORTABLE_SENSORS] except [OPT_IN_SENSORS]. */
     var reportedSensors by string("reported_sensors", REPORTABLE_SENSORS.map { it.first }.filter { it !in OPT_IN_SENSORS }.joinToString(","))
     fun allowsSensor(id: String) = sensorListed(reportedSensors, id)
@@ -184,6 +186,8 @@ class Settings(private val prefs: SharedPreferences) {
     var intercomId by string("intercom_id", "")
     /** Paired tablets as JSON: `{id: {name, key}}`, key in hex. Only these can call or be called. */
     var intercomPairs by string("intercom_pairs", "{}")
+    /** This tablet's own key pair for pairing through HA, see [IntercomCrypto.save]. Only the public half ever leaves. */
+    var intercomKey by string("intercom_key", "")
     /** What other tablets see in their call list. */
     var intercomName by string("intercom_name", android.os.Build.MODEL)
     /** How remote-card buttons look: [REMOTE_FILL], [REMOTE_CIRCLES] or [REMOTE_KEYPAD]. See [remoteLook]. */
