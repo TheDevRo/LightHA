@@ -550,7 +550,9 @@ class Voice(
         var replied = false
         try {
             // Socket writes can't happen on the main thread.
-            val r = withContext(Dispatchers.IO) { sat.startRun(wakePhrase, wake, conversation) }
+            // Without the phrase HA can't tell that another tablet heard the same word, unless [wake] names it too.
+            val phrase = wakePhrase.takeIf { settings.oneTabletAnswers }
+            val r = withContext(Dispatchers.IO) { sat.startRun(phrase, wake, conversation) }
             if (r == null) { mic.freeMic(); fail("Home Assistant didn't start listening."); return "" } // the mic must be free while the error lingers
             run = r
             cap?.let { it.mode = settings.micMode; it.boost = settings.micBoost; it.effects = mic.effectNames() }
