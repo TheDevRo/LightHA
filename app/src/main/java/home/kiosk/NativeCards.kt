@@ -436,7 +436,7 @@ fun PictureCard(card: JSONObject, ctx: CardContext) {
                     glance.forEach { g ->
                         Icon(
                             entityIcon(g), g.name, tint = if (isActive(g)) entityAccent(g) else Color.White,
-                            modifier = Modifier.size(24.dp).clickable { tapService(g)?.let { s -> ctx.call(g.domain, s, listOf(g.id), null) } ?: ctx.openMoreInfo(g.id) },
+                            modifier = Modifier.size(24.dp).clickable { tapService(g)?.let { s -> if (g.domain == "lock") ctx.onLock(g, s) else ctx.call(g.domain, s, listOf(g.id), null) } ?: ctx.openMoreInfo(g.id) },
                         )
                     }
                 }

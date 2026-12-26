@@ -36,9 +36,11 @@ class EspServerTest {
     @Volatile private var playerStatus = EspPlayerStatus(EspPlayer.IDLE, 0.5f, false)
     private val playerCommands = LinkedBlockingQueue<EspPlayerCommand>()
     private val psk = EspGolden.bytes(EspGolden.NOISE_PSK)
+    @Volatile private var requireKey = false
 
     @Before fun setUp() {
         server = EspServer(0, { identity }, { voiceConfig },
+            requireKey = { requireKey }, handshakeMs = 300,
             noiseKey = { stored }, saveNoiseKey = { stored = it }, keyChanged = { keyChanges++ },
             voiceFlags = { flags }, onAnnounce = { a, reply -> announces.put(a to reply) }, onTimer = { timers.put(it) },
             onWakeWords = { wakeSets.put(it) },
@@ -452,6 +454,45 @@ class EspServerTest {
         assertEquals(0, keyChanges)
         s.send(EspGolden.HA_PING) // and the connection carries on
         s.expect(EspGolden.TABLET_PONG)
+    }
+
+    @Test fun withTheKeyRequiredOnlyAKeyedConnectionGetsVoiceAndCommands() {
+        requireKey = true
+        playerOn = true
+        val plain = connect()
+        plain.send(EspGolden.HA_HELLO, EspGolden.HA_SUBSCRIBE_VOICE, EspGolden.HA_PLAYER_PAUSE, EspGolden.HA_ANNOUNCE)
+        plain.expect(EspGolden.TABLET_HELLO, EspGolden.TABLET_ANNOUNCE_FAILED) // answered, so HA doesn't wait
+        val zero = NoiseClient(connect(), ByteArray(32)) // anyone can do this: it may set a key, nothing else
+        zero.handshake()
+        zero.hello()
+        zero.send(EspGolden.bytes(EspGolden.HA_SUBSCRIBE_VOICE))
+        zero.send(EspGolden.bytes(EspGolden.HA_PING))
+        assertEquals(EspMsg.PING_RESPONSE, zero.receive().first)
+        assertFalse(server.ready)
+        assertNull(server.startRun("Okay Nabu"))
+        assertNull(announces.poll())
+        assertNull(playerCommands.poll())
+        // HA's own setup still works, and the connection it comes back on gets everything.
+        zero.send(EspFrames.encode(EspMsg.NOISE_SET_KEY, EspGolden.bytes(EspGolden.HA_SET_KEY_PAYLOAD)))
+        assertEquals(EspMsg.NOISE_SET_KEY_RESPONSE, zero.receive().first)
+        assertArrayEquals(psk, stored)
+        waitFor("the old connections to end") { server.status.value == EspStatus.Waiting }
+        val keyed = NoiseClient(connect(), psk)
+        keyed.handshake()
+        keyed.hello()
+        keyed.send(EspGolden.bytes(EspGolden.HA_SUBSCRIBE_VOICE))
+        waitFor("ready") { server.ready }
+        assertNotNull(server.startRun("Okay Nabu"))
+        assertEquals(EspMsg.VOICE_REQUEST, keyed.receive().first)
+    }
+
+    @Test fun connectionsStuckInTheHandshakeMakeRoom() {
+        stored = psk
+        repeat(4) { connect().send("01") } // starts a handshake and never finishes it
+        Thread.sleep(600)
+        val c = NoiseClient(connect(), psk)
+        c.handshake()
+        c.hello()
     }
 
     @Test fun disconnectIsAnsweredAndTheServerWaitsAgain() {

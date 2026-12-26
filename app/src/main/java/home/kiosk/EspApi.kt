@@ -167,6 +167,8 @@ data class EspEvent(val type: Int, val data: Map<String, String> = emptyMap()) {
         const val STT_VAD_END = 12
         /** HA's wake word verifier says the wake word was a false trigger. */
         const val WAKE_WORD_REJECTED = 13
+        /** HA only sends it to say the spoken reply is already streaming, from the address in RUN_START. */
+        const val INTENT_PROGRESS = 100
         const val ACCEPTED = -1
         const val REFUSED = -2
     }
@@ -247,10 +249,16 @@ fun espIdentity(androidId: String?, savedSeed: String, model: String, manufactur
  * This tablet's "Assistant" select in HA's entity registry (`config/entity_registry/list`), or null until HA has
  * added the satellite. Satellite turns use that select, not the run's pipeline; HA keys it "<mac>-pipeline".
  */
-fun espPipelineSelect(registry: JSONArray, mac: String): String? =
+fun espPipelineSelect(registry: JSONArray, mac: String): String? = espSelect(registry, mac, "pipeline")
+
+/** One of the satellite's selects by HA's [key] for it: "pipeline" or "vad_sensitivity" (Finished speaking detection). */
+fun espSelect(registry: JSONArray, mac: String, key: String): String? =
     (0 until registry.length()).map { registry.getJSONObject(it) }
-        .firstOrNull { it.optString("platform") == "esphome" && it.optString("unique_id").equals("$mac-pipeline", ignoreCase = true) }
+        .firstOrNull { it.optString("platform") == "esphome" && it.optString("unique_id").equals("$mac-$key", ignoreCase = true) }
         ?.optString("entity_id")
+
+/** [Settings.finishedSpeaking] (null = switched off) as HA's Finished speaking detection option. */
+fun espVadOption(level: Int?) = when (level) { 1 -> "relaxed"; -1 -> "aggressive"; else -> "default" }
 
 // What the tablet sends: each returns a whole frame.
 
@@ -337,9 +345,9 @@ fun espVoiceConfig(config: EspVoiceConfig): ByteArray {
  * Asks HA to run a voice pipeline on audio we'll send. The audio_settings volume must be present: HA reads a
  * missing one as 0.0 and multiplies the mic audio by it. [conversationId] continues a conversation (a follow-up).
  */
-fun espVoiceStart(wakePhrase: String?, verify: EspWakeVerify? = null, conversationId: String? = null) = EspFrames.encode(EspMsg.VOICE_REQUEST,
+fun espVoiceStart(wakePhrase: String?, verify: EspWakeVerify? = null, conversationId: String? = null, noiseSuppression: Int = 0) = EspFrames.encode(EspMsg.VOICE_REQUEST,
     ProtoWriter().bool(1, true).also { if (conversationId != null) it.string(2, conversationId) }.uint(3, 1) // USE_VAD
-        .message(4, ProtoWriter().float(3, 1f).toByteArray())
+        .message(4, ProtoWriter().uint(1, noiseSuppression.toLong()).float(3, 1f).toByteArray())
         .also { if (wakePhrase != null) it.string(5, wakePhrase) }
         .also { if (verify != null) it.string(6, verify.id).uint(7, verify.audio.size.toLong()).float(8, verify.probability).float(9, verify.cutoff) }
         .toByteArray())
@@ -358,12 +366,16 @@ fun espAnnounceFinished(success: Boolean = true) = EspFrames.encode(EspMsg.ANNOU
 
 /**
  * HA sends the reply's URL using its own internal address, which a tablet on another network (or HTTPS-only setups)
- * may not reach. Keep HA's path and query but use the address LightHA already talks to HA on.
+ * may not reach. Keep HA's path and query but use the address LightHA already talks to HA on. Anything that isn't one
+ * of HA's own paths (internet radio, a Music Assistant stream) is left alone.
  */
 fun espReplyUrl(url: String, baseUrl: String): String {
     if (!url.startsWith("http")) return baseUrl.trimEnd('/') + url
-    val path = url.indexOf('/', url.indexOf("://") + 3)
-    return if (path < 0 || baseUrl.isBlank()) url else baseUrl.trimEnd('/') + url.substring(path)
+    val at = url.indexOf('/', url.indexOf("://") + 3)
+    if (at < 0 || baseUrl.isBlank()) return url
+    val path = url.substring(at)
+    val ha = path.startsWith("/api/") || path.startsWith("/local/") || (path.startsWith("/media/") && "authSig=" in path)
+    return if (ha) baseUrl.trimEnd('/') + path else url
 }
 
 // What HA sends.
@@ -548,6 +560,8 @@ fun espEventToWs(e: EspEvent): JSONObject? {
     fun ev(type: String, data: JSONObject = JSONObject()) = JSONObject().put("type", type).put("data", data)
     val d = e.data
     return when (e.type) {
+        EspEvent.RUN_START -> d["url"]?.let { ev("run-start", JSONObject().put("tts_output", JSONObject().put("url", it))) }
+        EspEvent.INTENT_PROGRESS -> ev("intent-progress", JSONObject().put("tts_start_streaming", d["tts_start_streaming"] == "1"))
         EspEvent.STT_START -> ev("stt-start")
         EspEvent.INTENT_START -> ev("intent-start")
         EspEvent.STT_END -> ev("stt-end", JSONObject().put("stt_output", JSONObject().put("text", d["text"].orEmpty())))

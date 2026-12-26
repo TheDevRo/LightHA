@@ -26,8 +26,9 @@
         </intent>
     </queries>
 
-    <!-- HA is plain http on the LAN -->
+    <!-- HA is plain http on the LAN. No backups: the settings hold the HA login, the PIN and the intercom keys. -->
     <application
+        android:allowBackup="false"
         android:label="LightHA"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"

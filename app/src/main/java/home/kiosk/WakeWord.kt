@@ -113,7 +113,7 @@ class MicroWakeWord(model: ByteBuffer, stepMs: Int, cutoff: Float, window: Int) 
  * the same mic (one AudioRecord, each chunk goes to both engines): a stop is [onStop] on the main thread and it keeps listening.
  */
 class WakeWordListener(
-    private val context: Context, private val settings: Settings, private val onMicBroken: () -> Unit,
+    private val context: Context, private val settings: Settings,
     /** True while HA's wake word check is on: only then is the last 1.5 s of audio kept, so otherwise it costs nothing. */
     private val keepPreRoll: () -> Boolean = { false },
     private val onStop: () -> Unit = {},
@@ -150,6 +150,7 @@ class WakeWordListener(
     fun stop() {
         running = false
         config = null
+        thread?.interrupt() // it may be sleeping between tries
         thread?.join(1_000)
         thread = null
     }
@@ -192,9 +193,17 @@ class WakeWordListener(
             var lastMeter = 0L
             while (running) {
                 val n = m.read(chunk, 0, chunk.size)
-                // Some ROMs (LineageOS 14.1 on the Fire HD6) crash Android's audio service on any capture. Don't retry:
-                // every new AudioRecord crashes it again.
-                if (n < 0) { AppLog.w(TAG, "mic read error $n"); Handler(Looper.getMainLooper()).post(onMicBroken); return Outcome.DONE }
+                // Android's audio service died. Usually it's back in a moment, but some ROMs (LineageOS 14.1 on the Fire
+                // HD6) crash it on any capture: micFault gives up on those after a few tries.
+                if (n < 0) {
+                    AppLog.w(TAG, "mic read error $n")
+                    micFault(settings)
+                    if (settings.micBroken) return Outcome.DONE
+                    m.freeMic(); mic = null
+                    wakeListening.value = false
+                    runCatching { Thread.sleep(2_000) } // stop() interrupts it
+                    return Outcome.RETRY
+                }
                 if (n > 0) {
                     boost(chunk, n, c.mic.boost)
                     if (metering && SystemClock.elapsedRealtime() - lastMeter >= 100) {

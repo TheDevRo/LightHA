@@ -205,7 +205,11 @@ fun conditionsMet(conds: JSONArray?, defaultEntity: String, states: Map<String, 
     conds?.objects()?.all { met(it, defaultEntity, states, env) } ?: true
 
 private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity>, env: RuleEnv?): Boolean {
-    val state = states[c.optString("entity").ifEmpty { c.optString("entity_id") }.ifEmpty { defaultEntity }]?.state
+    val e = states[c.optString("entity").ifEmpty { c.optString("entity_id") }.ifEmpty { defaultEntity }]
+    val attribute = c.optString("attribute")
+    val state = if (attribute.isEmpty()) e?.state else e?.attributes?.opt(attribute)?.toString()
+    // A limit is a number or an entity whose state is one. Like HA, one that's missing or not a number doesn't count.
+    fun limit(key: String) = c.opt(key)?.toString()?.let { it.toDoubleOrNull() ?: states[it]?.state?.toDoubleOrNull() }
     fun matches(x: Any?) = if (x is JSONArray) (0 until x.length()).any { x.optString(it) == state } else x?.toString() == state
     val subs = c.optJSONArray("conditions")?.objects().orEmpty()
     // Older conditional cards wrote {entity, state} with no `condition` key.
@@ -218,7 +222,7 @@ private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity
         }
         "numeric_state" -> {
             val v = state?.toDoubleOrNull() ?: return false
-            (!c.has("above") || v > c.getDouble("above")) && (!c.has("below") || v < c.getDouble("below"))
+            (limit("above")?.let { v > it } ?: true) && (limit("below")?.let { v < it } ?: true)
         }
         "and" -> subs.all { met(it, defaultEntity, states, env) }
         "or" -> subs.any { met(it, defaultEntity, states, env) }

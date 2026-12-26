@@ -67,6 +67,30 @@ class EspApiTest {
         assertEquals("https://ha.example.com/api/tts_proxy/abc.mp3?x=1", espReplyUrl("http://192.168.1.10:8123/api/tts_proxy/abc.mp3?x=1", base))
         assertEquals("https://ha.example.com/api/tts_proxy/abc.mp3", espReplyUrl("/api/tts_proxy/abc.mp3", base))
         assertEquals("http://192.168.1.10:8123/api/x", espReplyUrl("http://192.168.1.10:8123/api/x", ""))
+        assertEquals("https://ha.example.com/media/local/a.mp3?authSig=x", espReplyUrl("http://192.168.1.10:8123/media/local/a.mp3?authSig=x", base))
+        assertEquals("https://ha.example.com/local/song.mp3", espReplyUrl("http://192.168.1.10:8123/local/song.mp3", base))
+        for (other in listOf("http://ice.example.org/radio.mp3", "https://example.org/media/show.mp3", "http://192.168.1.10:8097/flow/1/a.flac", "http://ice.example.org"))
+            assertEquals(other, espReplyUrl(other, base)) // not HA's: internet radio, Music Assistant
+    }
+
+    @Test fun noiseSuppressionGoesInTheAudioSettings() {
+        same("000d5a08011801220708021d0000803f", espVoiceStart(null, noiseSuppression = 2))
+    }
+
+    @Test fun speakEarlyWorksFromHAsStreamingEvent() {
+        val start = voiceStep(VoiceState(), espEventToWs(EspEvent(EspEvent.RUN_START, mapOf("url" to "http://h/api/tts_proxy/a.mp3")))!!, early = true)
+        val progress = espEventToWs(EspEvent(EspEvent.INTENT_PROGRESS, mapOf("tts_start_streaming" to "1")))!!
+        val early = voiceStep(start, progress, early = true)
+        assertEquals(VoicePhase.SPEAKING, early.phase)
+        assertEquals("http://h/api/tts_proxy/a.mp3", early.ttsUrl)
+        assertEquals(start, voiceStep(start, progress)) // off: nothing changes
+    }
+
+    @Test fun listeningStopsSelectIsFoundAndSet() {
+        val reg = org.json.JSONArray("""[{"platform":"esphome","unique_id":"${id.mac}-pipeline","entity_id":"select.a"},{"platform":"esphome","unique_id":"${id.mac.lowercase()}-vad_sensitivity","entity_id":"select.b"}]""")
+        assertEquals("select.b", espSelect(reg, id.mac, "vad_sensitivity"))
+        assertEquals("select.a", espPipelineSelect(reg, id.mac))
+        assertEquals(listOf("relaxed", "default", "aggressive", "default"), listOf(1, 0, -1, null).map(::espVadOption))
     }
 
     @Test fun audioSendsOnlyTheBytesRead() {

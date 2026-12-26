@@ -110,11 +110,13 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 
@@ -140,6 +142,7 @@ class MainActivity : ComponentActivity() {
         mediaPlayer = { settings.espMediaPlayer },
         playerState = { player.status() },
         onPlayerCommand = { c -> lifecycleScope.launch { player.command(c, settings.haUrl) } },
+        requireKey = { settings.espRequireKey },
     )
     private val mdns by lazy { EspMdns(this) { AppLog.i("EspMdns", it) } }
 
@@ -205,6 +208,28 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
         // The offered voice features changed: HA only reads them when it connects, so have it reconnect once.
         lifecycleScope.launch { snapshotFlow { settings.espWakeVerify }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
+        // Who may take voice runs changed: HA only asks for them when it connects.
+        lifecycleScope.launch { snapshotFlow { settings.espRequireKey }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
+        // In satellite mode HA times the end of a command, so "Change when listening stops" sets its select on the
+        // device's page. With the switch off that select is HA's own business, apart from undoing what we set.
+        lifecycleScope.launch {
+            var applied = false
+            combine(ha.status, esp.status, snapshotFlow { settings.finishedSpeaking.takeIf { settings.finishedSpeakingOn } }) { h, e, level ->
+                (h == Status.CONNECTED && e is EspStatus.Connected) to level
+            }.distinctUntilChanged().collectLatest { (up, level) ->
+                if (!up || (level == null && !applied)) return@collectLatest
+                delay(3_000) // HA adds the device's entities a moment after it connects
+                try {
+                    val id = espSelect(ha.request("config/entity_registry/list") as JSONArray, espId().mac, "vad_sensitivity") ?: return@collectLatest
+                    ha.request("call_service") {
+                        put("domain", "select"); put("service", "select_option")
+                        put("target", JSONObject().put("entity_id", id))
+                        put("service_data", JSONObject().put("option", espVadOption(level)))
+                    }
+                    applied = level != null
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { AppLog.w("EspServer", "couldn't set when listening stops: $e") }
+            }
+        }
         // The Mute switch is the wake word's pause: HA sees it however it changed (its own switch, the notify command, Resume in Settings).
         lifecycleScope.launch { snapshotFlow { settings.wakePaused }.drop(1).collect { withContext(Dispatchers.IO) { esp.pushMute() } } }
         // The entities offered changed: HA only lists them when it connects.
@@ -242,7 +267,7 @@ class MainActivity : ComponentActivity() {
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
         // With "Say stop" it also listens for that while a reply plays or a timer rings, and with "Interrupt replies
         // with the wake word" for the wake word during a reply too: see listenGate.
-        wake = WakeWordListener(this, settings, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
+        wake = WakeWordListener(this, settings, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
             if (timerAlert.value != null) stopTimer()
             if (voice.state.value?.settled == false) voice.stop() // a reply being played; a lingering bubble has nothing to cut off
         }) { pre, probability, cutoff ->
@@ -610,7 +635,7 @@ class MainActivity : ComponentActivity() {
         .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "kiosk:follow").acquire(3_000)
 
     private var lastTouch = SystemClock.elapsedRealtime()
-    private fun idleMs() = SystemClock.elapsedRealtime() - lastTouch
+    fun idleMs() = SystemClock.elapsedRealtime() - lastTouch
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         lastTouch = SystemClock.elapsedRealtime()
@@ -732,8 +757,8 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     var conflict by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
     var dialing by remember { mutableStateOf(false) }
-    // First launch of a release build has no server yet: start in Settings.
-    var showSettings by remember { mutableStateOf(settings.haUrl.isBlank() || (settings.haToken.isBlank() && settings.haRefresh.isBlank())) }
+    // First launch of a release build has no server yet: start in Settings, unless a PIN guards them (the gear asks for it).
+    var showSettings by remember { mutableStateOf(settings.pin.isEmpty() && (settings.haUrl.isBlank() || (settings.haToken.isBlank() && settings.haRefresh.isBlank()))) }
     var pinFor by remember { mutableStateOf<(() -> Unit)?>(null) }
     var popup by remember { mutableStateOf<String?>(null) }
     var moreInfo by remember { mutableStateOf<String?>(null) }
@@ -823,6 +848,13 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     }
 
     fun guarded(action: () -> Unit) { if (settings.pin.isEmpty()) action() else pinFor = action }
+    // What the PIN opened closes again when nobody touches it, so the next person needs the PIN too.
+    LaunchedEffect(showSettings, sheet) {
+        while (showSettings || sheet) {
+            delay(10_000)
+            if (settings.closeSettingsIdle && settings.pin.isNotEmpty() && activity.idleMs() > 5 * 60_000L) { showSettings = false; sheet = false }
+        }
+    }
     fun openView(path: String) {
         val idx = cfg?.let { viewIndexFor(it, path) } ?: return
         if (idx in tabs) { subview = null; scope.launch { pager.animateScrollToPage(tabs.indexOf(idx)) } } else subview = idx
@@ -974,7 +1006,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
         }
     }
 
-    moreInfo?.let { id -> MoreInfoSheet(id, states, call, onDismiss = { moreInfo = null }) }
+    moreInfo?.let { id -> MoreInfoSheet(id, states, call, onLock = { e, s -> confirmLock = e to s }, onDismiss = { moreInfo = null }) }
 
     renaming?.let { (v, s, i) ->
         val card = sectionsOf(draft!!, v)[s][i]

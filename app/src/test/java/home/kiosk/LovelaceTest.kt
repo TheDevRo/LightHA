@@ -17,6 +17,16 @@ class LovelaceTest {
         assertTrue(visible(j("""{"visibility":[{"condition":"or","conditions":[{"condition":"state","entity":"sun.sun","state":["above_horizon","below_horizon"]}]}]}"""), states))
         assertTrue(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"sensor.t","above":70,"below":75}]}"""), states))
         assertFalse(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"sensor.t","below":70}]}"""), states))
+        // Limits may be entities, and one that isn't a number is ignored, as in HA. Neither may throw: this runs while drawing.
+        val limits = states + listOf(Entity("input_number.low", "70", JSONObject()), Entity("input_number.high", "80", JSONObject()), Entity("input_number.gone", "unavailable", JSONObject()),
+            Entity("light.x", "on", JSONObject("""{"brightness":128}"""))).associateBy { it.id }
+        fun num(rest: String) = visible(j("""{"visibility":[{"condition":"numeric_state","entity":"sensor.t",$rest}]}"""), limits)
+        assertTrue(num(""""above":"input_number.low","below":"input_number.high""""))
+        assertFalse(num(""""above":"input_number.high""""))
+        assertTrue(num(""""above":"70""""))
+        assertTrue(num(""""above":null,"below":"input_number.gone""""))
+        assertTrue(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"light.x","attribute":"brightness","above":100}]}"""), limits))
+        assertFalse(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"light.x","attribute":"missing","above":100}]}"""), limits))
         assertTrue(visible(j("""{"visibility":[{"condition":"screen","media_query":"(min-width: 1024px)"}]}"""), states))
     }
 
