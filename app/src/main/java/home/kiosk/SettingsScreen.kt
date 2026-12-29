@@ -819,10 +819,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Touch lock button", settings.touchLockButton) { settings.touchLockButton = it }
                 Text(
                     "Adds a lock button to the top bar. Tap it and the dashboard ignores touches, so kids or a cleaning cloth can't change anything. " +
-                        "The screensaver, cameras, voice and timer alerts keep working. To unlock, press and hold the lock badge, then enter the PIN if one is set. " +
-                        "Without a PIN, holding is enough. Try it on a tablet kids can reach. Off by default.",
+                        "The screensaver, cameras, voice and timer alerts keep working. To unlock, press and hold the lock badge. Off by default.",
                     color = TextDim, fontSize = 13.sp,
                 )
+                if (settings.touchLockButton && settings.pin.isNotEmpty()) {
+                    Toggle("Ask for the PIN to unlock", settings.touchLockPin) { settings.touchLockPin = it }
+                    Text("After holding the lock badge, ask for the PIN too. Turn it off if holding is enough to stop little kids. On by default.", color = TextDim, fontSize = 13.sp)
+                }
                 if (settingPin) PinDialog(title = "Choose a PIN", onDismiss = { settingPin = false }) { settings.pin = it; settingPin = false; true }
             }
 

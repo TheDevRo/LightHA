@@ -1032,7 +1032,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
         Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
             Row(
                 Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(CardBg)
-                    .pointerInput(Unit) { detectTapGestures(onLongPress = { if (settings.pin.isEmpty()) locked = false else pinFor = { locked = false } }) }
+                    .pointerInput(Unit) { detectTapGestures(onLongPress = { if (settings.pin.isEmpty() || !settings.touchLockPin) locked = false else pinFor = { locked = false } }) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
