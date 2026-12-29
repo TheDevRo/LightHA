@@ -816,6 +816,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     Toggle("Close settings when left open", settings.closeSettingsIdle) { settings.closeSettingsIdle = it }
                     Text("Goes back to the dashboard after 5 minutes without a touch, so the next person needs the PIN. On by default.", color = TextDim, fontSize = 13.sp)
                 }
+                Toggle("Touch lock button", settings.touchLockButton) { settings.touchLockButton = it }
+                Text(
+                    "Adds a lock button to the top bar. Tap it and the dashboard ignores touches, so kids or a cleaning cloth can't change anything. " +
+                        "The screensaver, cameras, voice and timer alerts keep working. To unlock, press and hold the lock badge, then enter the PIN if one is set. " +
+                        "Without a PIN, holding is enough. Try it on a tablet kids can reach. Off by default.",
+                    color = TextDim, fontSize = 13.sp,
+                )
                 if (settingPin) PinDialog(title = "Choose a PIN", onDismiss = { settingPin = false }) { settings.pin = it; settingPin = false; true }
             }
 

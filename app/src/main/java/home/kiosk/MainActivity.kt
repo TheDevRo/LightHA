@@ -60,6 +60,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -82,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -820,6 +822,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     // First launch of a release build has no server yet: start in Settings, unless a PIN guards them (the gear asks for it).
     var showSettings by remember { mutableStateOf(settings.pin.isEmpty() && (settings.haUrl.isBlank() || (settings.haToken.isBlank() && settings.haRefresh.isBlank()))) }
     var pinFor by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var locked by rememberSaveable { mutableStateOf(false) } // saveable: turning the tablet must not unlock it
     var popup by remember { mutableStateOf<String?>(null) }
     var moreInfo by remember { mutableStateOf<String?>(null) }
     var subview by remember { mutableStateOf<Int?>(null) }
@@ -1002,6 +1005,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
                 if (settings.voiceButton || settings.wakeWord.isNotEmpty()) IconButton(onClick = { voice.start(settings.voicePipeline) }) {
                     Icon(Icons.Rounded.Mic, "Ask Assist", tint = if (hearing) Amber else TextDim)
                 }
+                if (settings.touchLockButton) IconButton(onClick = { locked = true }) { Icon(Icons.Rounded.Lock, "Lock touches", tint = TextDim) }
                 IconButton(onClick = { guarded { showSettings = true } }) { Icon(Icons.Rounded.Settings, "Settings", tint = TextDim) }
                 IconButton(onClick = { guarded { sheet = true } }) { Icon(Icons.Rounded.Edit, "Edit dashboard", tint = TextDim) }
             }
@@ -1018,6 +1022,22 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
             if (subview != null) ViewPage(cfg, subview!!, ctx, editsFor)
             else HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = !editing, key = { tabs.getOrElse(it) { it } }) { page ->
                 ViewPage(cfg, tabs[page], ctx, editsFor)
+            }
+        }
+    }
+
+    // Touch lock: swallows every touch and Back over the dashboard; holding the badge (plus the PIN) unlocks.
+    if (locked) {
+        BackHandler {}
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }) {
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(CardBg)
+                    .pointerInput(Unit) { detectTapGestures(onLongPress = { if (settings.pin.isEmpty()) locked = false else pinFor = { locked = false } }) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Lock, null, tint = Amber, modifier = Modifier.size(20.dp))
+                Text("  Locked · hold to unlock", color = Color.White, fontSize = 14.sp)
             }
         }
     }
