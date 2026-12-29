@@ -57,6 +57,7 @@ val MANAGED: List<Managed> = listOf(
     choice("Dashboard columns", "Appearance", listOf(0 to "Auto", 1 to "1", 2 to "2", 3 to "3", 4 to "4"), Settings::dashColumns),
     flag("Compact spacing", "Appearance", Settings::dashCompact),
     flag("Follow HA layout", "Appearance", Settings::followHaLayout),
+    flag("Live camera video", "Appearance", Settings::liveCamera),
     choice("Background", "Appearance", PALETTES.mapIndexed { i, p -> i to p.name }, Settings::themePalette),
     choice("Accent", "Appearance", ACCENTS.mapIndexed { i, a -> i to a.first }, Settings::themeAccent),
     choice("Remote buttons", "Appearance", listOf(REMOTE_FILL to "Fill the row", REMOTE_CIRCLES to "Circles", REMOTE_KEYPAD to "Keypad"), Settings::remoteStyle),

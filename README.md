@@ -31,6 +31,7 @@ Your HA dashboard is the source of truth. Edit it in HA on your phone, or on the
   - **Active hours:** the screen is on only between two times you pick (to the minute, across midnight is fine). Outside them it sleeps, and only the wake word, intercom calls and finished timers wake it. Motion and the followed entity don't. It goes back to sleep after a minute without touches.
   - **Screen off:** turn on **Allow turning the screen off** (LightHA becomes a device admin, used only to switch the screen off) and pick what sleeping means for the followed entity and active hours: **Screensaver** (starts Android's screensaver right away where the ROM allows, otherwise after the system timeout as before) or **Screen off**. Without a PIN, pattern or password the screen wakes straight to the dashboard. Turn the switch off before uninstalling: Android won't uninstall a device admin.
   - **Wake on camera motion:** the tablet's camera compares tiny grayscale snapshots once a second (nothing is saved or sent). Motion wakes the screen, and with **Sensors** on it's reported to HA as a camera motion sensor.
+- **Live camera video** (Settings → Appearance → Cameras, off by default): `picture-entity` / `picture-glance` cards with `camera_view: live`, `custom:advanced-camera-card` and a camera's full-screen view (tap it to open) play Home Assistant's HLS stream as video instead of snapshots. The snapshot shows until the first frame and comes back if the stream fails, and video is tried again every minute. Needs HA's `stream` integration (part of `default_config`) and a camera that supports streaming. Old tablets play one video at a time (others stay on snapshots); point those cameras at the camera's low-resolution substream (about 640x360 or 720p), because a 1080p H.264 stream can exceed an old tablet's decoder (the Fire HD 6, for one). Video stops when the app is in the background or the screensaver is showing.
 - **Manage tablets from Home Assistant** (Settings → This tablet → Let Home Assistant manage this tablet, off by default, needs Sensors on):
   with the [LightHA Manager](https://github.com/TheDevRo/LightHAMgr) integration, change settings on one or all tablets and pair their intercoms from Home Assistant.
 - **Updates without internet** (Settings → This tablet → Get updates from Home Assistant, off by default): Home Assistant downloads new LightHA
@@ -140,7 +141,7 @@ Custom cards:
 | `custom:yet-another-media-player` | media card |
 | `custom:weather-forecast-card`, `custom:calendar-card-pro`, `custom:atomic-calendar-revive` | forecast, calendar |
 | `custom:mini-graph-card` | sparkline from long-term statistics |
-| `custom:advanced-camera-card` | refreshing snapshots, PTZ arrows |
+| `custom:advanced-camera-card` | refreshing snapshots, PTZ arrows, live video when enabled |
 | `custom:universal-remote-card` | remote |
 | `custom:bubble-card` pop-ups | bottom sheet, opened by a `#hash` action |
 | `custom:auto-entities` | include/exclude rules and sort, handed to its inner card |
@@ -152,7 +153,7 @@ Each entity row shows a control that fits the domain: a switch for lights, switc
 
 ## Not yet
 
-Live camera video · map tiles · cards built from JavaScript templates (`button-card`, `config-template-card`) · `card_mod` on cards other than markdown · mDNS discovery · drag-and-drop editing · speaker grouping and media browsing.
+Map tiles · cards built from JavaScript templates (`button-card`, `config-template-card`) · `card_mod` on cards other than markdown · mDNS discovery · drag-and-drop editing · speaker grouping and media browsing.
 
 ## Project layout
 

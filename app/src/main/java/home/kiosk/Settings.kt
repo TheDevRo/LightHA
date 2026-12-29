@@ -215,6 +215,8 @@ class Settings(private val prefs: SharedPreferences) {
     var specialRows by bool("special_rows", true)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
+    /** Camera cards set to live, and a camera's full-screen view, play HA's stream as video. Off: snapshots only, no player code runs. */
+    var liveCamera by bool("live_camera", false)
     /** Follow HA view layouts: panel, sidebar, section column_span/max_columns, card rows. Off = the tablet's own grid. */
     var followHaLayout by bool("follow_ha_layout", false)
     /** New-style badge options: icon, entity picture, state_content. */

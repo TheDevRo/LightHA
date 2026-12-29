@@ -19,7 +19,7 @@ fun redact(msg: String): String = msg.replace(JSON_SECRET, "\$1***").replace(PLA
 fun areaOf(tag: String) = when (tag) {
     "Voice", "WakeWord", "Assistant" -> "Voice"
     "EspServer", "EspMdns", "SatelliteService", "EspApi" -> "Satellite"
-    "HaClient", "MobileApp", "Timers", "Lovelace", "HaAuth" -> "Home Assistant"
+    "HaClient", "MobileApp", "Timers", "Lovelace", "HaAuth", "LiveCamera" -> "Home Assistant"
     "Updater" -> "Updates"
     else -> "Other"
 }

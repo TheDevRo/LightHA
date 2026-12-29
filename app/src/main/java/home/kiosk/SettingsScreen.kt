@@ -792,6 +792,15 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 )
             }
 
+            if (page == PAGE_APPEARANCE) Group("Cameras") {
+                Toggle("Live camera video", settings.liveCamera) { settings.liveCamera = it }
+                Text(
+                    "Off by default. Plays camera cards set to live, and a camera you tap open, as moving video without sound instead of snapshots. " +
+                        "Uses more battery and Wi-Fi. Old tablets play one camera at a time and show snapshots for the rest.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
             if (page == PAGE_TABLET) Group("Editing & security") {
                 Toggle("Allow editing dashboards on this tablet", settings.allowTabletEditing) { settings.allowTabletEditing = it }
                 var settingPin by remember { mutableStateOf(false) }

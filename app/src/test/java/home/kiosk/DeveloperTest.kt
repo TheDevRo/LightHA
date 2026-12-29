@@ -29,7 +29,7 @@ class DeveloperTest {
     @Test fun areaOfGroupsTags() {
         for (t in listOf("Voice", "WakeWord", "Assistant")) assertEquals("Voice", areaOf(t))
         for (t in listOf("EspServer", "EspMdns", "SatelliteService", "EspApi")) assertEquals("Satellite", areaOf(t))
-        for (t in listOf("HaClient", "MobileApp", "Timers", "Lovelace", "HaAuth")) assertEquals("Home Assistant", areaOf(t))
+        for (t in listOf("HaClient", "MobileApp", "Timers", "Lovelace", "HaAuth", "LiveCamera")) assertEquals("Home Assistant", areaOf(t))
         assertEquals("Updates", areaOf("Updater"))
         assertEquals("Other", areaOf("Intercom"))
     }
