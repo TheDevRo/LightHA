@@ -7,11 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 import org.json.JSONObject
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
@@ -24,6 +24,8 @@ import javax.net.ssl.X509TrustManager
  * certificates (Android 6 has neither ISRG Root X1 nor USERTrust ECC), so Obtainium can't.
  * Trusts the system roots plus res/raw/update_roots.pem, taken from Mozilla's list: ISRG Root X1/X2,
  * USERTrust RSA/ECC, Sectigo Public Server Authentication Root E46/R46.
+ * With [Settings.updateFromHa] both the check and the APK come from Home Assistant (the LightHA Manager integration)
+ * and GitHub is never contacted. Android only installs an APK signed with LightHA's key, wherever it came from.
  * Installs silently when LightHA is device owner (`adb shell dpm set-device-owner home.kiosk/.ScreenAdmin`,
  * only possible with no accounts on the tablet); otherwise Android asks on screen.
  */
@@ -58,7 +60,8 @@ object Updater {
     }
 
     /** Installs the latest release if it's newer than this build, and says what happened. */
-    suspend fun update(ctx: Context): String = withContext(Dispatchers.IO) {
+    suspend fun update(ctx: Context, settings: Settings, ha: HaClient): String = withContext(Dispatchers.IO) {
+        if (settings.updateFromHa) return@withContext fromHa(ctx, ha)
         val http = http(ctx)
         val rel = http.newCall(Request.Builder().url(LATEST).build()).execute().use {
             check(it.isSuccessful) { "GitHub ${it.code}" }; JSONObject(it.body!!.string())
@@ -68,17 +71,30 @@ object Updater {
         val assets = rel.getJSONArray("assets")
         val url = (0 until assets.length()).map { assets.getJSONObject(it).optString("browser_download_url") }
             .firstOrNull { it.endsWith(".apk") } ?: return@withContext "no APK in $latest"
+        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            check(r.isSuccessful) { "download ${r.code}" }
+            install(ctx, r.body!!)
+        }
+        "installing $latest"
+    }
+
+    private suspend fun fromHa(ctx: Context, ha: HaClient): String {
+        val latest = try { ha.get("/api/lighthamgr/update", 60) { JSONObject(it.string()).getString("version") } } catch (e: HaClient.HttpException) {
+            error(if (e.code == 404) "Home Assistant needs LightHA Manager 0.3.0 or newer" else "Home Assistant couldn't get the update (${e.code})")
+        }
+        if (!newer(latest, BuildConfig.VERSION_NAME)) return "up to date (${BuildConfig.VERSION_NAME})"
+        ha.get("/api/lighthamgr/update/$latest.apk", 120) { install(ctx, it) }
+        return "installing $latest"
+    }
+
+    private fun install(ctx: Context, apk: ResponseBody) {
         val installer = ctx.packageManager.packageInstaller
         val id = installer.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL))
         installer.openSession(id).use { s ->
-            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                check(r.isSuccessful) { "download ${r.code}" }
-                s.openWrite("LightHA.apk", 0, r.body!!.contentLength()).use { out -> r.body!!.byteStream().copyTo(out); s.fsync(out) }
-            }
+            s.openWrite("LightHA.apk", 0, apk.contentLength()).use { out -> apk.byteStream().copyTo(out); s.fsync(out) }
             val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             s.commit(PendingIntent.getBroadcast(ctx, id, Intent(ctx, UpdateReceiver::class.java), flags).intentSender)
         }
-        "installing $latest"
     }
 }
 
@@ -92,6 +108,6 @@ class UpdateReceiver : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
             ?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        else Log.i("Updater", "install status $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+        else AppLog.i("Updater", "install status $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
     }
 }

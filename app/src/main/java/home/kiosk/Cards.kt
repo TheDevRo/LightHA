@@ -3,6 +3,12 @@ package home.kiosk
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,15 +49,20 @@ class CardContext(
     val openMoreInfo: (String) -> Unit,
     val confirm: (String, () -> Unit) -> Unit,
     val openView: (String) -> Unit,
+    val openAssist: () -> Unit,
+    val openUrl: (String) -> Unit,
     /** Edit mode shows hidden and unsupported cards (dimmed) so they can be found and removed. */
     val editing: Boolean,
 ) {
-    fun copy(editing: Boolean) = CardContext(states, call, onLock, openPopup, openMoreInfo, confirm, openView, editing)
+    fun copy(editing: Boolean) = CardContext(states, call, onLock, openPopup, openMoreInfo, confirm, openView, openAssist, openUrl, editing)
 
     /** Runs a resolved card action; null for Default, which the caller decides. */
     fun runner(act: Act, entityId: String?): (() -> Unit)? = when (act) {
         Act.Default -> null
         Act.None -> ({})
+        // Settings → Dashboard → Extra tap actions off: as before these existed, the action did nothing special.
+        Act.Assist -> if (extraActionsOn) openAssist else null
+        is Act.Url -> if (extraActionsOn) ({ openUrl(act.url) }) else null
         Act.MoreInfo -> entityId?.let { id -> { openMoreInfo(id) } } ?: ({})
         is Act.Popup -> ({ openPopup(act.hash) })
         is Act.View -> ({ openView(act.path) })
@@ -75,7 +86,7 @@ private val INTERNAL_CARDS = setOf("starting", "error", "empty-state", "recovery
 
 /** How a card is drawn. Pure, so coverage of HA's card types is unit-tested. */
 enum class Renderer {
-    HEADING, VERTICAL, HORIZONTAL, GRID, ENTITIES, CLOCK, CAMERA, MEDIA, TODO, TIMER_LIST, MARKDOWN, GRAPH, CALENDAR, WEATHER, REMOTE,
+    HEADING, VERTICAL, HORIZONTAL, GRID, ENTITIES, CLOCK, CAMERA, MEDIA, TODO, TIMER_LIST, MARKDOWN, GRAPH, CALENDAR, WEATHER, REMOTE, CHIPS, SEPARATOR,
     POPUP, ENTITY, BUTTON, GLANCE, CONDITIONAL, ENTITY_FILTER, SHORTCUT, ALERT, TOGGLE_GROUP, GAUGE, STATISTIC, PLANT,
     HUMIDIFIER, ALARM, PICTURE, IFRAME, HISTORY, STATISTICS_GRAPH, DISTRIBUTION, LOGBOOK, MAP, AREA, PICTURE_ELEMENTS,
     HOME_SUMMARY, UPDATES, ADMIN_LIST, ENERGY, AUTO_ENTITIES, UPTIME, FLEX_TABLE, UPCOMING_MEDIA, THREEDY, POWER_FLOW, NOTHING,
@@ -117,6 +128,14 @@ fun rendererOf(card: JSONObject): Renderer {
         type == "updates" -> Renderer.UPDATES
         type == "repairs" || type == "discovered-devices" -> Renderer.ADMIN_LIST
         type in INTERNAL_CARDS -> Renderer.NOTHING
+        extraCardsOn && (type == "custom:stack-in-card" || type == "custom:vertical-stack-in-card") ->
+            if (card.optString("mode") == "horizontal") Renderer.HORIZONTAL else Renderer.VERTICAL
+        extraCardsOn && type == "custom:mushroom-title-card" -> Renderer.HEADING
+        extraCardsOn && type == "custom:mushroom-chips-card" -> Renderer.CHIPS
+        extraCardsOn && type == "custom:apexcharts-card" -> Renderer.GRAPH
+        extraCardsOn && type == "custom:bubble-card" && card.optString("card_type") == "separator" -> Renderer.SEPARATOR
+        extraCardsOn && type == "custom:bubble-card" && card.optString("card_type") == "button" ->
+            if (card.text("entity").isNotEmpty()) Renderer.ENTITY else Renderer.BUTTON
         energyView(type) != null -> Renderer.ENERGY
         type == "custom:auto-entities" -> Renderer.AUTO_ENTITIES
         type == "custom:uptime-card" -> Renderer.UPTIME
@@ -153,11 +172,13 @@ private fun CardBody(card: JSONObject, ctx: CardContext, top: Boolean) {
     val type = card.optString("type")
     val children = card.optJSONArray("cards")?.objects().orEmpty()
     when (rendererOf(card)) {
-        Renderer.HEADING -> Text(
+        Renderer.HEADING -> if (type == "heading") Text(
             card.optString("heading"),
             color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
-        )
+        ) else HeadingCard(card)
+        Renderer.CHIPS -> ChipsCard(card, ctx)
+        Renderer.SEPARATOR -> SeparatorCard(card)
         Renderer.VERTICAL -> Surface(top) { Column { children.forEach { CardView(it, ctx, top = false) } } }
         Renderer.HORIZONTAL -> Surface(top) {
             Row { children.forEach { Box(Modifier.weight(1f)) { CardView(it, ctx, top = false) } } }
@@ -170,21 +191,21 @@ private fun CardBody(card: JSONObject, ctx: CardContext, top: Boolean) {
                 }
             }
         }
-        Renderer.ENTITIES -> Surface(top) { Rows(card, entityRows(card), ctx) }
+        Renderer.ENTITIES -> Surface(top) { WithHeaderFooter(card, ctx) { Rows(card, entityRows(card, specialRowsOn), ctx) } }
         Renderer.CLOCK -> Clock()
         Renderer.CAMERA -> CameraCard(card, ctx)
         Renderer.MEDIA -> MediaCard(card, ctx)
         Renderer.TODO -> TodoCard(card, ctx)
         Renderer.TIMER_LIST -> TimerListCard(card, ctx)
         Renderer.MARKDOWN -> MarkdownCard(card, ctx)
-        Renderer.GRAPH -> GraphCard(card, ctx)
+        Renderer.GRAPH -> GraphCard(if (type == "custom:apexcharts-card") apexAsGraph(card) else card, ctx)
         Renderer.CALENDAR -> CalendarCard(card, ctx)
         Renderer.WEATHER -> WeatherCard(card, ctx)
         Renderer.REMOTE -> RemoteCard(card, ctx)
         Renderer.POPUP -> if (ctx.editing) Placeholder("Pop-up · ${popupTitle(card)}", top)
         Renderer.ENTITY -> Surface(top) { EntityCard(card, ctx) }
         Renderer.BUTTON -> Surface(top) { ActionButton(card, ctx) }
-        Renderer.GLANCE -> Surface(top) { GlanceCard(card, ctx) }
+        Renderer.GLANCE -> Surface(top) { WithHeaderFooter(card, ctx) { GlanceCard(card, ctx) } }
         // The inner card decides its own surface, as if it sat here directly.
         Renderer.CONDITIONAL -> card.optJSONObject("card")?.let { inner ->
             val met = conditionsMet(card.optJSONArray("conditions"), "", ctx.states)
@@ -251,7 +272,7 @@ private fun Rows(card: JSONObject, rows: List<JSONObject>, ctx: CardContext) {
         CardTitle(card.text("title"), Modifier.padding(start = 16.dp, top = 8.dp))
         // A card-wide secondary_info (e.g. "last-changed") applies to rows that don't set their own.
         val info = card.text("secondary_info")
-        rows.forEach { EntityCard(if (info.isNotEmpty() && !it.has("secondary_info")) JSONObject(it.toString()).put("secondary_info", info) else it, ctx) }
+        rows.forEach { RowItem(if (info.isNotEmpty() && !it.has("secondary_info")) JSONObject(it.toString()).put("secondary_info", info) else it, ctx) }
     }
 }
 
@@ -272,16 +293,19 @@ fun EntityCard(card: JSONObject, ctx: CardContext) {
     val label = primary?.takeIf { "{{" !in it && "{%" !in it } ?: cardName(card) ?: e.name
     // No tap_action and nothing sensible to toggle (thermostat, sensor): open more-info, like HA.
     val onTap = ctx.runner(tapAct(card, id), id) ?: if (tapService(e) == null) ({ ctx.openMoreInfo(id) }) else null
-    EntityRow(
-        e, label, ctx.call, ctx.onLock, onTap,
-        onHold = ctx.runner(holdAct(card, id), id),
-        // Only when configured: listening for double taps delays every single tap slightly.
-        onDoubleTap = card.optJSONObject("double_tap_action")?.let { ctx.runner(doubleTapAct(card, id), id) },
-        secondary = secondary?.takeIf { "{{" !in it && "{%" !in it }
-            ?: card.text("secondary_info").takeIf { it == "last-changed" || it == "last-updated" }?.let { timeText(e.lastChanged) },
-        templateColor = mushroomColor(color),
-        hasTemplateColor = color != null && "{{" !in color,
-    )
+    Column {
+        EntityRow(
+            e, label, ctx.call, ctx.onLock, onTap,
+            onHold = ctx.runner(holdAct(card, id), id),
+            // Only when configured: listening for double taps delays every single tap slightly.
+            onDoubleTap = card.optJSONObject("double_tap_action")?.let { ctx.runner(doubleTapAct(card, id), id) },
+            secondary = secondary?.takeIf { "{{" !in it && "{%" !in it }
+                ?: card.text("secondary_info").takeIf { it == "last-changed" || it == "last-updated" }?.let { timeText(e.lastChanged) },
+            templateColor = mushroomColor(color),
+            hasTemplateColor = color != null && "{{" !in color,
+        )
+        CardFeatures(card, ctx)
+    }
 }
 
 /** Entity-less button card: a name that runs its tap_action (e.g. camera PTZ presets). */
@@ -311,7 +335,8 @@ fun Badges(badges: List<JSONObject>, ctx: CardContext) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { b ->
             val e = ctx.states[b.optString("entity")]
-            val text = if (isTemplateBadge(b)) {
+            val newStyle = LocalSettings.current.detailedBadges && b.optString("type") == "entity" && e != null
+            val text = if (newStyle) badgeText(b, e!!) else if (isTemplateBadge(b)) {
                 listOfNotNull(
                     rememberTemplate(b.text("label").takeIf { it.isNotEmpty() }, e?.id),
                     rememberTemplate(b.text("content").takeIf { it.isNotEmpty() }, e?.id),
@@ -320,12 +345,14 @@ fun Badges(badges: List<JSONObject>, ctx: CardContext) {
                 (cardName(b) ?: e!!.name).takeIf { b.optBoolean("show_name", true) },
                 stateText(e!!).takeIf { b.optBoolean("show_state", true) && it.isNotEmpty() },
             ).joinToString(" · ")
-            if (text.isEmpty()) return@forEach
+            val picture = if (newStyle && b.optBoolean("show_entity_picture", false)) rememberImage(e!!.attributes.text("entity_picture").takeIf { it.isNotEmpty() }) else null
+            val showIcon = newStyle && picture == null && b.optBoolean("show_icon", true)
+            if (text.isEmpty() && picture == null && !showIcon) return@forEach
             val color = mushroomColor(rememberTemplate(b.text("color").takeIf { it.isNotEmpty() }, e?.id))
             // Badges default to more-info on tap, like HA's.
             val tap = ctx.runner(tapAct(b, e?.id), e?.id) ?: e?.let { { ctx.openMoreInfo(it.id) } } ?: {}
-            Text(
-                text, color = Color.White, fontSize = 13.sp, maxLines = 1,
+            Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(color?.copy(alpha = 0.35f) ?: Chip)
                     .combinedClickable(
                         onClick = tap,
@@ -333,9 +360,28 @@ fun Badges(badges: List<JSONObject>, ctx: CardContext) {
                         onDoubleClick = b.optJSONObject("double_tap_action")?.let { ctx.runner(doubleTapAct(b, e?.id), e?.id) },
                     )
                     .padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+            ) {
+                if (picture != null) Image(picture, null, Modifier.size(20.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                if (showIcon) Icon(entityIcon(e!!), null, tint = color ?: entityAccent(e), modifier = Modifier.size(18.dp))
+                if (text.isNotEmpty()) Text(text, color = Color.White, fontSize = 13.sp, maxLines = 1)
+            }
         }
     }
+}
+
+/** A new-style entity badge's text: `name` (when show_name) then each `state_content` part (state, last_changed, last_updated, or an attribute). */
+private fun badgeText(b: JSONObject, e: Entity): String {
+    val name = (b.optString("name").ifEmpty { e.name }).takeIf { b.optBoolean("show_name", false) }
+    val parts = if (!b.optBoolean("show_state", true)) emptyList() else stateContentKeys(b).map { k ->
+        when (k) {
+            "state" -> stateText(e)
+            "name" -> e.name
+            // Entity keeps only last_changed, so last_updated shows the same time.
+            "last_changed", "last_updated" -> ago(e.lastChanged)
+            else -> e.attributes.opt(k)?.toString().orEmpty()
+        }
+    }
+    return (listOfNotNull(name) + parts).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 private fun isTemplateBadge(b: JSONObject) = b.optString("type") == "custom:mushroom-template-badge"

@@ -45,10 +45,20 @@ class Settings(private val prefs: SharedPreferences) {
     var motionSensitivity by int("motion_sensitivity", 6)
     /** Camera that watches for motion, as Camera.CameraInfo facing: 1 front, 0 back. Falls back to the first camera. */
     var motionCamera by int("motion_camera", 1)
+    /** Wake when the proximity sensor sees something close. */
+    var proximityWake by bool("proximity_wake", false)
+    /** Follow the light sensor for window brightness (only while [brightness] follows the system). */
+    var autoBrightness by bool("auto_brightness", false)
+    var autoBrightnessMin by float("auto_brightness_min", 0.1f)
+    var autoBrightnessMax by float("auto_brightness_max", 1f)
     /** Report battery and camera motion to HA as a mobile_app device. */
     var reportSensors by bool("report_sensors", false)
-    /** Sensor ids the user allows to be reported to HA (comma-separated). Default: every id in [REPORTABLE_SENSORS]. */
-    var reportedSensors by string("reported_sensors", REPORTABLE_SENSORS.joinToString(",") { it.first })
+    /** Let HA read and change the settings in [MANAGED] (needs [reportSensors]). */
+    var haManaged by bool("ha_managed", false)
+    /** With [haManaged]: let HA pair and unpair this tablet's intercom with other tablets. */
+    var haPairing by bool("ha_pairing", true)
+    /** Sensor ids the user allows to be reported to HA (comma-separated). Default: [REPORTABLE_SENSORS] except [OPT_IN_SENSORS]. */
+    var reportedSensors by string("reported_sensors", REPORTABLE_SENSORS.map { it.first }.filter { it !in OPT_IN_SENSORS }.joinToString(","))
     fun allowsSensor(id: String) = sensorListed(reportedSensors, id)
     /** The mobile_app webhook HA handed out when this tablet registered; empty = not registered yet. */
     var mobileWebhook by string("mobile_webhook", "")
@@ -60,6 +70,8 @@ class Settings(private val prefs: SharedPreferences) {
     var showTimers by bool("show_timers", true)
     /** Self-update from GitHub releases (Updater.kt). */
     var selfUpdate by bool("self_update", true)
+    /** Get updates from Home Assistant (LightHA Manager) and never contact GitHub for them, for tablets without internet. */
+    var updateFromHa by bool("update_from_ha", false)
     /** Mic button in the header for push-to-talk Assist. */
     var voiceButton by bool("voice_button", false)
     /** On-tablet wake word: an id from [WAKE_WORDS], or [WakeCatalog.PREFIX] + a downloaded slug; empty = off. */
@@ -71,6 +83,21 @@ class Settings(private val prefs: SharedPreferences) {
      * capture). Keeps the mic closed across restarts until a wake word or the Assist button is chosen again.
      */
     var micBroken by bool("mic_broken", false)
+    /** Try the mic again after an error, and only set [micBroken] when it keeps failing; off = the first error sets it. See [micFault]. */
+    var micRetry by bool("mic_retry", true)
+    /** The Developer page row in Settings (logs, recordings, mic tests). */
+    var showDeveloper by bool("show_developer", false)
+    /** Save the audio sent to HA for the last [recordingsKept] commands; see [Recordings]. */
+    var keepRecordings by bool("keep_recordings", false)
+    var recordingsKept by int("recordings_kept", 5)
+    /** Mic gain in tenths, 10..40 (10 = off); see [boost]. */
+    var micBoost by int("mic_boost", 10)
+    /** Which audio source the mic uses: 0 voice recognition (as always), 1 raw, 2 voice call; see [openVoiceMic]. */
+    var micMode by int("mic_mode", 0)
+    /** Android's echo canceller, noise suppressor and automatic gain control on the mic, where the tablet has them. */
+    var micEcho by bool("mic_echo", false)
+    var micNoise by bool("mic_noise", false)
+    var micAutoVolume by bool("mic_auto_volume", false)
     /** Decode spoken replies as they stream in; off = MediaPlayer, which waits seconds before it starts. */
     var streamReplies by bool("stream_replies", true)
     /** 1 low, 0 medium, -1 high; see [wakeCutoff]. */
@@ -121,9 +148,11 @@ class Settings(private val prefs: SharedPreferences) {
     var espMediaPlayer by bool("esp_media_player", false)
     /** The satellite's Noise encryption key as base64: HA hands it over by itself when it adds the tablet. Empty = not encrypted yet. Only "Reset encryption" clears it, turning the satellite off doesn't. */
     var espNoiseKey by string("esp_noise_key", "")
+    /** Only send voice to, and take commands from, a connection that proved it holds [espNoiseKey]. Until then turns use the normal path. */
+    var espRequireKey by bool("esp_require_key", true)
     /** Show the animated assistant character with its speech bubble instead of the bottom bubble. */
     var assistantCharacter by bool("assistant_character", false)
-    /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE] or [ASSISTANT_ORB]. */
+    /** Which character: [ASSISTANT_ROBOT], [ASSISTANT_DRONE], [ASSISTANT_ORB] or [ASSISTANT_SPIRIT]. */
     var assistantStyle by int("assistant_style", ASSISTANT_ROBOT)
     /** Screen corner: 0 bottom right, 1 bottom left. */
     var assistantCorner by int("assistant_corner", 0)
@@ -147,6 +176,8 @@ class Settings(private val prefs: SharedPreferences) {
     var intercomReceive by bool("intercom_receive", false)
     /** Hear Announce to all from other tablets (needs [intercomReceive]). */
     var intercomAnnouncements by bool("intercom_announcements", true)
+    /** Let new tablets ask to pair with this one (never during Do not disturb). Tablets already paired aren't affected. */
+    var intercomPairing by bool("intercom_pairing", true)
     /** Answer calls after a chime and a 3 second countdown. The mic still only sends while Talk is held. */
     var intercomAutoAnswer by bool("intercom_auto_answer", false)
     /** Do not disturb: 0 off, 1 on, 2 scheduled from [intercomDndFrom] to [intercomDndTo] o'clock. See [dndAt]. */
@@ -157,6 +188,8 @@ class Settings(private val prefs: SharedPreferences) {
     var intercomId by string("intercom_id", "")
     /** Paired tablets as JSON: `{id: {name, key}}`, key in hex. Only these can call or be called. */
     var intercomPairs by string("intercom_pairs", "{}")
+    /** This tablet's own key pair for pairing through HA, see [IntercomCrypto.save]. Only the public half ever leaves. */
+    var intercomKey by string("intercom_key", "")
     /** What other tablets see in their call list. */
     var intercomName by string("intercom_name", android.os.Build.MODEL)
     /** How remote-card buttons look: [REMOTE_FILL], [REMOTE_CIRCLES] or [REMOTE_KEYPAD]. See [remoteLook]. */
@@ -169,14 +202,33 @@ class Settings(private val prefs: SharedPreferences) {
     var themePalette by int("theme_palette", 0)
     /** Accent colour: an index into [ACCENTS]; 0 = the original amber. */
     var themeAccent by int("theme_accent", 0)
+    /** Colours from the Home Assistant theme [haThemeName] (empty = HA's default theme) instead of the palette above. */
+    var useHaTheme by bool("use_ha_theme", false)
+    var haThemeName by string("ha_theme_name", "")
+    /** Assist and link (`url`) tap actions on dashboard cards. */
+    var extraActions by bool("extra_actions", true)
+    /** Stack-in-card, mushroom title/chips, apexcharts and bubble-card button/separator cards. */
+    var extraCards by bool("extra_cards", true)
+    /** Visibility conditions on screen size, user, time and location. Off = they count as met. */
+    var visibilityRules by bool("visibility_rules", true)
+    /** Divider, section, weblink, button, attribute… rows in entities cards, and card headers/footers. */
+    var specialRows by bool("special_rows", true)
     /** Tighter gaps between dashboard sections and cards. */
     var dashCompact by bool("dash_compact", false)
     /** Camera cards set to live, and a camera's full-screen view, play HA's stream as video. Off: snapshots only, no player code runs. */
     var liveCamera by bool("live_camera", false)
+    /** Follow HA view layouts: panel, sidebar, section column_span/max_columns, card rows. Off = the tablet's own grid. */
+    var followHaLayout by bool("follow_ha_layout", false)
+    /** New-style badge options: icon, entity picture, state_content. */
+    var detailedBadges by bool("detailed_badges", true)
     /** Empty = no PIN. */
     var pin by string("pin", "")
+    /** With a PIN set, close Settings and the edit sheet after 5 minutes without a touch. */
+    var closeSettingsIdle by bool("close_settings_idle", true)
     private var hidden by string("hidden_views", "")
     var lastView by string("last_view", "")
+    /** Draw a card's `features` (quick controls under tiles, thermostats, humidifiers). */
+    var cardFeatures by bool("card_features", true)
 
     /** Views are shown by default; this records the ones switched off, per dashboard. */
     fun isViewHidden(dashboard: String, viewKey: String) = "$dashboard/$viewKey" in hidden.split('\n')
@@ -218,7 +270,12 @@ val REPORTABLE_SENSORS = listOf(
     "volume_music" to "Volume music",
     "screen" to "Screen",
     "camera_motion" to "Camera motion",
+    "free_storage" to "Free storage",
+    "last_reboot" to "Last reboot",
 )
+
+/** Sensors added after release: off until the user ticks them, since each one is a new entity in their HA. */
+val OPT_IN_SENSORS = setOf("free_storage", "last_reboot")
 
 /** Whether [id] is in the comma-separated [csv] (see [Settings.reportedSensors]). */
 fun sensorListed(csv: String, id: String) = csv.split(",").map { it.trim() }.contains(id)
@@ -226,5 +283,6 @@ fun sensorListed(csv: String, id: String) = csv.split(",").map { it.trim() }.con
 const val ASSISTANT_ROBOT = 0
 const val ASSISTANT_DRONE = 1
 const val ASSISTANT_ORB = 2
+const val ASSISTANT_SPIRIT = 3
 
 val LocalSettings = compositionLocalOf<Settings> { error("Settings not provided") }

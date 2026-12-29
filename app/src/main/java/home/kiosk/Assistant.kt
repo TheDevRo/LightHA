@@ -157,10 +157,19 @@ data class AssistantLook(
     val rings: Int = 0,
     /** Orb: 0 soft, 1 normal, 2 strong. */
     val glow: Int = 1,
+    /** Spirit: 0 visitor, 1 lantern, 2 sentinel. For the Spirit [body] -1 = colours follow the feeling, else a fixed tint. */
+    val head: Int = 0,
+    /** Spirit: 0 auto (follow the feeling), 1 none. */
+    val spikes: Int = 0,
+    /** Spirit: 0 smooth, 1 CRT lines, 2 dots. */
+    val surface: Int = 0,
 )
 
-/** One setting in Settings' Customize section; no [choices] means a colour picker, with a Theme chip when [theme]. */
-class LookOpt(val id: String, val label: String, val def: Int, val choices: List<Pair<Int, String>> = emptyList(), val theme: Boolean = false)
+/** One setting in Settings' Customize section; no [choices] means a colour picker, with a [themeLabel] chip (-1) when [theme]. */
+class LookOpt(
+    val id: String, val label: String, val def: Int, val choices: List<Pair<Int, String>> = emptyList(),
+    val theme: Boolean = false, val themeLabel: String = "Theme",
+)
 
 private val EyeChoices = listOf(0 to "Round", 1 to "Visor", 2 to "Pixel")
 private val RobotOptions = listOf(
@@ -182,11 +191,18 @@ private val OrbOptions = listOf(
     LookOpt("glow", "Glow", 1, listOf(0 to "Soft", 1 to "Normal", 2 to "Strong")),
 )
 
-fun assistantOptions(style: Int) = when (style) { ASSISTANT_DRONE -> DroneOptions; ASSISTANT_ORB -> OrbOptions; else -> RobotOptions }
+private val SpiritOptions = listOf(
+    LookOpt("head", "Head", 0, listOf(0 to "Visitor", 1 to "Lantern", 2 to "Sentinel")),
+    LookOpt("body", "Color", -1, theme = true, themeLabel = "Feelings"),
+    LookOpt("spikes", "Spikes", 0, listOf(0 to "Auto", 1 to "None")),
+    LookOpt("surface", "Surface", 0, listOf(0 to "Smooth", 1 to "CRT lines", 2 to "Dots")),
+)
+
+fun assistantOptions(style: Int) = when (style) { ASSISTANT_DRONE -> DroneOptions; ASSISTANT_ORB -> OrbOptions; ASSISTANT_SPIRIT -> SpiritOptions; else -> RobotOptions }
 
 /** The preference key of [id] for [style]; every character keeps its own, so switching style keeps each one's look. */
 fun assistantKey(style: Int, id: String) =
-    "assistant_${when (style) { ASSISTANT_DRONE -> "drone"; ASSISTANT_ORB -> "orb"; else -> "robot" }}_${if (style == ASSISTANT_ORB && id == "accent") "core" else id}"
+    "assistant_${when (style) { ASSISTANT_DRONE -> "drone"; ASSISTANT_ORB -> "orb"; ASSISTANT_SPIRIT -> "spirit"; else -> "robot" }}_${if (style == ASSISTANT_ORB && id == "accent") "core" else id}"
 
 /** [style]'s look from stored values; [get] reads a pref key with its default (the Orb's core is stored as `accent`). */
 fun lookFor(style: Int, get: (String, Int) -> Int): AssistantLook {
@@ -195,7 +211,8 @@ fun lookFor(style: Int, get: (String, Int) -> Int): AssistantLook {
         val v = get(assistantKey(style, o.id), o.def)
         l = when (o.id) {
             "body" -> l.copy(body = v); "accent" -> l.copy(accent = v); "antenna" -> l.copy(antenna = v); "eyes" -> l.copy(eyes = v)
-            "screen" -> l.copy(screen = v); "rotors" -> l.copy(rotors = v); "rings" -> l.copy(rings = v); else -> l.copy(glow = v)
+            "screen" -> l.copy(screen = v); "rotors" -> l.copy(rotors = v); "rings" -> l.copy(rings = v)
+            "head" -> l.copy(head = v); "spikes" -> l.copy(spikes = v); "surface" -> l.copy(surface = v); else -> l.copy(glow = v)
         }
     }
     return l
@@ -455,23 +472,44 @@ private fun DrawScope.drone(t: Float, m: AssistantMode, lv: Float, blink: Float,
 
 /**
  * One animated character in a 120x140 box scaled to [heightDp]. A single frame clock drives it and only runs while it's
- * composed; with nothing going on ([AssistantMode.IDLE]) it ticks at about 10 fps to spare old tablets' batteries.
+ * composed; with nothing going on ([AssistantMode.IDLE]) it ticks at about 10 fps to spare old tablets' batteries (the
+ * Spirit, which always has something moving, at about 30), except while the Spirit is still easing or holding a feeling.
  */
 @Composable
 fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: Int, modifier: Modifier = Modifier, look: AssistantLook = AssistantLook()) {
     val modeNow by rememberUpdatedState(mode)
     val micNow by rememberUpdatedState(mic)
+    val styleNow by rememberUpdatedState(style)
+    val lookNow by rememberUpdatedState(look)
+    val mood = remember { SpiritMood() }
+    val rig = remember(style == ASSISTANT_SPIRIT, look.head) { if (style == ASSISTANT_SPIRIT) SpiritRig(spiritFig(assistantPick(look.head, 3)), Feeling.CALM) else null }
+    val rigNow by rememberUpdatedState(rig)
+    val paints = remember { SpiritPaints() }
     val brushes = remember(look, style) { LookBrushes(look, style) }
     var clock by remember { mutableFloatStateOf(0f) }
     var level by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var start = 0L
+        var last = 0L
+        var prev = AssistantMode.IDLE
         while (true) {
-            if (modeNow == AssistantMode.IDLE) delay(90)
+            val spirit = styleNow == ASSISTANT_SPIRIT
+            if (modeNow == AssistantMode.IDLE && !(spirit && mood.busy(clock))) delay(if (spirit) 24 else 90)
             withFrameNanos { now ->
-                if (start == 0L) start = now
+                if (start == 0L) { start = now; last = now }
                 clock = (now - start) / 1e9f
+                val dt = ((now - last) / 1e9f).coerceIn(0.001f, 0.1f)
+                last = now
                 level += (assistantLevel(modeNow, micNow, clock) - level) * 0.35f
+                if (styleNow == ASSISTANT_SPIRIT) {
+                    mood.onMode(prev, modeNow, clock)
+                    rigNow?.let { r ->
+                        r.setTint(lookNow.body); r.sproutsOn = lookNow.spikes != 1
+                        r.follow(mood, modeNow, clock)
+                        r.step(dt)
+                    }
+                }
+                prev = modeNow
             }
         }
     }
@@ -483,6 +521,8 @@ fun AssistantCharacter(style: Int, mode: AssistantMode, mic: Float, heightDp: In
             when (style) {
                 ASSISTANT_DRONE -> drone(t, mode, lv, blink, accent, look, brushes)
                 ASSISTANT_ORB -> orb(t, mode, lv, blink, accent, look)
+                // The Spirit is drawn in 120x150 (room for sprouts and a lifted head); fit that into the box.
+                ASSISTANT_SPIRIT -> rig?.let { r -> translate(4f, 0f) { scale(140f / 150f, 140f / 150f, Offset.Zero) { spirit(r, assistantPick(look.surface, 3), paints) } } }
                 else -> robot(t, mode, lv, blink, accent, look, brushes)
             }
         }

@@ -120,9 +120,13 @@ private fun midnight(): Long = Calendar.getInstance().apply {
     set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
 }.timeInMillis
 
+/** The unit gas is measured in, from `recorder/get_statistics_metadata`: "kWh" for energy, else e.g. "m³"; "" if unknown or mixed. */
+fun gasUnit(metadata: JSONArray): String = metadata.objects()
+    .map { if (it.text("unit_class") == "energy") "kWh" else it.text("display_unit_of_measurement") }.distinct().singleOrNull().orEmpty()
+
 /** Prefs plus today's hourly stats, fetched once per 5 minutes for all energy cards on screen. */
 object EnergyData {
-    class Today(val setup: EnergySetup, val stats: JSONObject, val midnight: Long) {
+    class Today(val setup: EnergySetup, val stats: JSONObject, val midnight: Long, val gasUnit: String) {
         val totals by lazy { energyTotals(stats) }
         val flows by lazy { flowsOf(setup, totals) }
     }
@@ -145,7 +149,8 @@ object EnergyData {
             }
             fetch(setup.energyIds, JSONObject().put("energy", "kWh"))
             fetch(setup.waterIds, null)
-            Today(setup, stats, start)
+            val gas = if (setup.gas.isEmpty()) "" else gasUnit(ha.request("recorder/get_statistics_metadata") { put("statistic_ids", JSONArray(setup.gas)) } as JSONArray)
+            Today(setup, stats, start, gas)
         }.getOrNull()?.also { cached = it; at = System.currentTimeMillis() } ?: cached
     }
 }
@@ -231,9 +236,11 @@ fun EnergyCard(card: JSONObject, ctx: CardContext, top: Boolean) {
                 EnergyView.FLOWS -> {
                     val water = type.startsWith("water")
                     CardTitle(title.ifEmpty { if (water) "Water" else "Energy distribution" })
+                    val gas = s.gas.sumOf { data.totals[it] ?: 0.0 }
+                    val gasIsEnergy = data.gasUnit == "kWh" // a volume can't share the bar with kWh
                     val parts = if (water) {
                         s.water.map { (ctx.states[it]?.name ?: "Water") to (data.totals[it] ?: 0.0) } + s.waterDevices.map { (id, n) -> n.ifEmpty { ctx.states[id]?.name ?: id } to (data.totals[id] ?: 0.0) }
-                    } else listOf("Grid" to f.gridIn, "Solar" to f.solar, "Battery" to f.batteryOut, "Returned" to f.gridOut, "Gas" to s.gas.sumOf { data.totals[it] ?: 0.0 })
+                    } else listOf("Grid" to f.gridIn, "Solar" to f.solar, "Battery" to f.batteryOut, "Returned" to f.gridOut, "Gas" to if (gasIsEnergy) gas else 0.0)
                     val shown = parts.filter { it.second > 0 }
                     val colors = listOf(GridColor, SolarColor, BatteryColor, ExportColor, GasColor, WaterColor)
                     if (!water) Text("Home " + kwh(f.home), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Light)
@@ -241,7 +248,7 @@ fun EnergyCard(card: JSONObject, ctx: CardContext, top: Boolean) {
                     Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)).background(Chip)) {
                         shares.forEachIndexed { i, sh -> if (sh > 0f) Box(Modifier.weight(sh).fillMaxHeight().background(colors[i % colors.size])) }
                     }
-                    Legend(shown.mapIndexed { i, (n, v) -> colors[i % colors.size] to "$n ${if (water) num(v) else kwh(v)}" })
+                    Legend(shown.mapIndexed { i, (n, v) -> colors[i % colors.size] to "$n ${if (water) num(v) else kwh(v)}" } + listOfNotNull((GasColor to "Gas ${num(gas)} ${data.gasUnit}".trim()).takeIf { !water && !gasIsEnergy && gas > 0 }))
                 }
                 EnergyView.TABLE -> {
                     CardTitle(title.ifEmpty { "Sources" })

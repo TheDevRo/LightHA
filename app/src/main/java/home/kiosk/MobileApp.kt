@@ -74,6 +74,12 @@ class MobileApp(private val ha: HaClient, private val settings: Settings, privat
         else webhook("update_registration", device())
     }
 
+    /** Fires an event on HA's event bus, as this tablet's user. */
+    suspend fun fireEvent(type: String, data: JSONObject) = lock.withLock {
+        if (settings.mobileWebhook.isEmpty()) registerDevice()
+        webhook("fire_event", JSONObject().put("event_type", type).put("event_data", data))
+    }
+
     /** HA's notify messages for this tablet: `message` and its `data`. Re-subscribes after reconnects. */
     fun listen(onPush: (String, JSONObject) -> Unit) =
         ha.subscribe("mobile_app/push_notification_channel", { put("webhook_id", settings.mobileWebhook) }) { e ->

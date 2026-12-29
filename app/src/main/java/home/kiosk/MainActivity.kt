@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.util.Log
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -43,6 +42,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -74,6 +76,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,15 +105,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitCancellation
+import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 
@@ -121,7 +128,7 @@ class MainActivity : ComponentActivity() {
     val esp: EspServer = EspServer(
         identity = ::espId,
         wakeWords = ::espWakeWords,
-        log = { Log.i("EspServer", it) },
+        log = { AppLog.i("EspServer", it) },
         noiseKey = { espKeyFromText(settings.espNoiseKey) },
         saveNoiseKey = { settings.espNoiseKey = it?.let(::espKeyToText).orEmpty() },
         keyChanged = ::announceEsp,
@@ -135,11 +142,12 @@ class MainActivity : ComponentActivity() {
         mediaPlayer = { settings.espMediaPlayer },
         playerState = { player.status() },
         onPlayerCommand = { c -> lifecycleScope.launch { player.command(c, settings.haUrl) } },
+        requireKey = { settings.espRequireKey },
     )
-    private val mdns by lazy { EspMdns(this) { Log.i("EspMdns", it) } }
+    private val mdns by lazy { EspMdns(this) { AppLog.i("EspMdns", it) } }
 
     /** HA's media player for this tablet; built when first needed. Its state changes go to HA off the main thread. */
-    private val player: TabletPlayer by lazy { TabletPlayer(this, { Log.i("TabletPlayer", it) }) { lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } } }
+    private val player: TabletPlayer by lazy { TabletPlayer(this, { AppLog.i("TabletPlayer", it) }) { lifecycleScope.launch(Dispatchers.IO) { esp.pushPlayer() } } }
 
     /** What HA's wake word picker shows: the bundled words, the downloaded one if chosen, and the active one. */
     private fun espWakeWords() = espOfferedWords(WAKE_WORDS, settings.wakeWord, settings.wakeWordLabel)
@@ -149,10 +157,10 @@ class MainActivity : ComponentActivity() {
 
     /** HA's picker chose a wake word: take it if the tablet has it (and may listen), none = Off. */
     private fun onEspWakeWords(ids: List<String>) {
-        val id = espWakeChoice(ids, espWakeWords().available) ?: run { Log.w("EspServer", "Ignoring unknown wake word from HA: $ids"); return }
+        val id = espWakeChoice(ids, espWakeWords().available) ?: run { AppLog.w("EspServer", "Ignoring unknown wake word from HA: $ids"); return }
         if (id == settings.wakeWord) return
         if (id.isNotEmpty() && ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Log.w("EspServer", "Ignoring wake word from HA: no microphone permission"); return
+            AppLog.w("EspServer", "Ignoring wake word from HA: no microphone permission"); return
         }
         wakeFromHa = id
         if (WAKE_WORDS.any { it.first == id }) settings.wakeWordLabel = ""
@@ -180,17 +188,16 @@ class MainActivity : ComponentActivity() {
         settings = Settings(prefs)
         themeSettings = settings
         applyWindow()
+        val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         // Device owner installs without asking, so keep up with releases on our own. Others update from HA (command_update) or Obtainium.
         if (Updater.silent(this)) lifecycleScope.launch {
             while (true) {
-                Log.i("Updater", if (settings.selfUpdate) "checked: " + runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" } else "skipped: Update LightHA by itself is off")
+                if (settings.selfUpdate) update() else AppLog.i("Updater", "skipped: Update LightHA by itself is off")
                 delay(6 * 3_600_000L)
             }
         }
-
-        val ha = HaClient(settings.haUrl, settings.haToken, lifecycleScope, settings.haRefresh).also { this.ha = it }
         val lovelace = Lovelace(ha, lifecycleScope, prefs, java.io.File(filesDir, "gallery.json").takeIf { BuildConfig.DEBUG })
-        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }, audio = getSystemService(AUDIO_SERVICE) as? AudioManager).also { this.voice = it }
+        val voice = Voice(ha, settings.haUrl, lifecycleScope, settings, assets, chime = ::chime, esp = { esp.takeIf { it.ready } }, audio = getSystemService(AUDIO_SERVICE) as? AudioManager, recordingsDir = java.io.File(filesDir, "recordings")).also { this.voice = it }
         // A tablet without an ANDROID_ID keeps a saved seed, so the satellite's name and MAC survive restarts.
         if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).isNullOrBlank() && settings.espSeed.isEmpty())
             settings.espSeed = java.util.UUID.randomUUID().toString()
@@ -200,6 +207,28 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { snapshotFlow { settings.espSatellite && settings.espKeepConnected }.collect { applyService() } }
         // The offered voice features changed: HA only reads them when it connects, so have it reconnect once.
         lifecycleScope.launch { snapshotFlow { settings.espWakeVerify }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
+        // Who may take voice runs changed: HA only asks for them when it connects.
+        lifecycleScope.launch { snapshotFlow { settings.espRequireKey }.drop(1).collect { withContext(Dispatchers.IO) { if (settings.espSatellite) esp.disconnectAll() } } }
+        // In satellite mode HA times the end of a command, so "Change when listening stops" sets its select on the
+        // device's page. With the switch off that select is HA's own business, apart from undoing what we set.
+        lifecycleScope.launch {
+            var applied = false
+            combine(ha.status, esp.status, snapshotFlow { settings.finishedSpeaking.takeIf { settings.finishedSpeakingOn } }) { h, e, level ->
+                (h == Status.CONNECTED && e is EspStatus.Connected) to level
+            }.distinctUntilChanged().collectLatest { (up, level) ->
+                if (!up || (level == null && !applied)) return@collectLatest
+                delay(3_000) // HA adds the device's entities a moment after it connects
+                try {
+                    val id = espSelect(ha.request("config/entity_registry/list") as JSONArray, espId().mac, "vad_sensitivity") ?: return@collectLatest
+                    ha.request("call_service") {
+                        put("domain", "select"); put("service", "select_option")
+                        put("target", JSONObject().put("entity_id", id))
+                        put("service_data", JSONObject().put("option", espVadOption(level)))
+                    }
+                    applied = level != null
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { AppLog.w("EspServer", "couldn't set when listening stops: $e") }
+            }
+        }
         // The Mute switch is the wake word's pause: HA sees it however it changed (its own switch, the notify command, Resume in Settings).
         lifecycleScope.launch { snapshotFlow { settings.wakePaused }.drop(1).collect { withContext(Dispatchers.IO) { esp.pushMute() } } }
         // The entities offered changed: HA only lists them when it connects.
@@ -237,27 +266,30 @@ class MainActivity : ComponentActivity() {
         // Wake word: listens while no Assist turn or call is running, hands the mic over when it hears its word.
         // With "Say stop" it also listens for that while a reply plays or a timer rings, and with "Interrupt replies
         // with the wake word" for the wake word during a reply too: see listenGate.
-        wake = WakeWordListener(this, onMicBroken = { settings.micBroken = true }, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
+        wake = WakeWordListener(this, settings, keepPreRoll = { settings.espSatellite && settings.espWakeVerify }, onStop = {
             if (timerAlert.value != null) stopTimer()
             if (voice.state.value?.settled == false) voice.stop() // a reply being played; a lingering bubble has nothing to cut off
         }) { pre, probability, cutoff ->
             wakeScreen()
-            voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) })
+            voice.start(settings.voicePipeline, wakePhrase(), pre?.let { EspWakeVerify(settings.wakeWord, it, probability, cutoff) }, wakeScore = probability)
         }
         lifecycleScope.launch {
-            combine(voice.state, intercom.state, timerAlert, snapshotFlow { WakePrefs(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts) }) { turn, call, ring, p ->
-                val g = listenGate(turn, call != null, p.paused, p.micBroken, p.stopWord, p.wakeInterrupts, ring != null)
-                Triple(p.word, p.sensitivity, g).takeIf { g.wake || g.stop }
+            // The Developer page's mic test counts as a call: the wake word lets go of the mic for it.
+            combine(voice.state, intercom.state, timerAlert, snapshotFlow { WakePrefs(settings.wakeWord, settings.wakeSensitivity, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, settings.micPrefs()) }, micTest) { turn, call, ring, p, test ->
+                val g = listenGate(turn, call != null || test, p.paused, p.micBroken, p.stopWord, p.wakeInterrupts, ring != null)
+                (p to g).takeIf { g.wake || g.stop }
             }
                 .distinctUntilChanged()
-                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first, w.second, w.third.wake, w.third.stop) }
+                .collect { w -> if (w == null) wake?.stop() else wake?.start(w.first.word, w.first.sensitivity, w.second.wake, w.second.stop) }
         }
+        // The Developer page's mic test can't start while a turn or call holds the mic.
+        lifecycleScope.launch { combine(voice.state, intercom.state) { turn, call -> turn?.settled == false || call != null }.collect { voiceBusy.value = it } }
         // Watchdog: if the listener ever ends while no turn is running (a missed state change, an odd failure),
         // bring it back within a few seconds. start() is a no-op while it's healthy.
         lifecycleScope.launch {
             while (true) {
                 delay(5_000)
-                val g = listenGate(voice.state.value, intercom.state.value != null, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, timerAlert.value != null)
+                val g = listenGate(voice.state.value, intercom.state.value != null || micTest.value, settings.wakePaused, settings.micBroken, settings.stopWord, settings.wakeInterrupts, timerAlert.value != null)
                 if (g.wake && settings.wakeWord.isNotEmpty() || g.stop) wake?.start(settings.wakeWord, settings.wakeSensitivity, g.wake, g.stop)
             }
         }
@@ -287,6 +319,40 @@ class MainActivity : ComponentActivity() {
                     wasOff = off
                 } else if (off && awake() && idleMs() >= 60_000 && voice.state.value == null && intercom.state.value == null && timerAlert.value == null) sleep()
                 delay(15_000)
+            }
+        }
+        // Sensors are registered only while their toggle is on (battery).
+        lifecycleScope.launch {
+            snapshotFlow { settings.proximityWake }.collectLatest { on ->
+                val sm = getSystemService(SENSOR_SERVICE) as SensorManager
+                val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY)
+                if (!on || s == null) return@collectLatest
+                var near = false
+                val l = object : SensorEventListener {
+                    override fun onSensorChanged(e: SensorEvent) {
+                        val n = e.values[0] < s.maximumRange
+                        if (n && !near) wakeFromSensor()
+                        near = n
+                    }
+                    override fun onAccuracyChanged(s: android.hardware.Sensor, accuracy: Int) {}
+                }
+                sm.registerListener(l, s, SensorManager.SENSOR_DELAY_NORMAL)
+                try { awaitCancellation() } finally { sm.unregisterListener(l) }
+            }
+        }
+        lifecycleScope.launch {
+            snapshotFlow { settings.autoBrightness }.collectLatest { on ->
+                autoLevel = null
+                if (on) {
+                    val smoother = BrightnessSmoother()
+                    while (true) {
+                        val next = lux?.let { smoother.next(luxToBrightness(it, settings.autoBrightnessMin, settings.autoBrightnessMax), SystemClock.elapsedRealtime()) }
+                        // Only on a visible change: applyWindow also re-hides the system bars, which would fight a swipe.
+                        if (next != null && abs(next - (autoLevel ?: -1f)) >= 0.005f) { autoLevel = next; applyWindow() }
+                        delay(1000)
+                    }
+                }
+                applyWindow()
             }
         }
         lifecycleScope.launch { snapshotFlow { settings.cameraMotion to settings.motionCamera }.collect { applyMotion() } }
@@ -319,6 +385,8 @@ class MainActivity : ComponentActivity() {
                 report(*listOfNotNull(
                     Sensor("wifi_signal", "Wifi signal", rssi, "signal_strength", "dBm").takeIf { rssi > -127 }, // -127 = not connected
                     lux?.let { Sensor("light", "Light", Math.round(it), "illuminance", "lx") },
+                    Sensor("free_storage", "Free storage", Math.round(android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes / 1e8) / 10.0, "data_size", "GB"),
+                    Sensor("last_reboot", "Last reboot", iso.format(java.util.Date(System.currentTimeMillis() - SystemClock.elapsedRealtime())), "timestamp"),
                     Runtime.getRuntime().let { Sensor("app_memory", "App memory", (it.totalMemory() - it.freeMemory() + Debug.getNativeHeapAllocatedSize()) shr 20, "data_size", "MB") },
                 ).toTypedArray())
                 delay(60_000)
@@ -331,10 +399,37 @@ class MainActivity : ComponentActivity() {
                 .distinctUntilChanged()
                 .collectLatest { on ->
                     if (!on) return@collectLatest
-                    runCatching { mobile?.enablePush() }.onFailure { Log.w("MobileApp", "push setup failed: $it"); return@collectLatest }
+                    runCatching { mobile?.enablePush() }.onFailure { AppLog.w("MobileApp", "push setup failed: $it"); return@collectLatest }
                     val sub = mobile?.listen { message, data -> lifecycleScope.launch { onPush(message, data) } }
                     try { awaitCancellation() } finally { sub?.cancel() }
                 }
+        }
+
+        // The key pair HA pairs the intercom with, made once when it's first needed.
+        lifecycleScope.launch {
+            snapshotFlow { settings.haManaged && settings.haPairing && settings.intercomKey.isEmpty() }.collect { need ->
+                if (need) settings.intercomKey = withContext(Dispatchers.Default) { IntercomCrypto.save(IntercomCrypto.newKeyPair()) }
+            }
+        }
+
+        // Tells HA this tablet's settings on connect, after every change, and when it asks (lightha_get_settings).
+        lifecycleScope.launch {
+            var shared = false
+            combine(ha.status, snapshotFlow { settings.reportSensors }, snapshotFlow {
+                if (settings.haManaged) JSONObject().put("settings", managedReport(settings)).put("intercom", intercomReport(settings)).toString() else null
+            },
+                snapshotFlow { settings.mobileDeviceId to settings.intercomName }, settingsAsked) { s, sensors, report, (device, name), asked ->
+                if (s == Status.CONNECTED && sensors) listOf(report, device, name, asked.toString()) else null
+            }.distinctUntilChanged().collectLatest { now ->
+                val (report, device, name) = now ?: return@collectLatest
+                if (report == null && !shared) return@collectLatest
+                delay(1_000) // several changes at once are one report
+                val event = (report?.let(::JSONObject) ?: JSONObject().put("settings", JSONArray())).put("device_id", device).put("name", name).put("version", BuildConfig.VERSION_NAME)
+                    .put("managed", report != null).put("applied", haRequest).put("update", updateStatus)
+                try { mobile?.fireEvent("lightha_settings", event); shared = report != null }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { AppLog.w("MobileApp", "couldn't report settings: $e") }
+            }
         }
 
         // Running timers for the header. HA only pushes "finished", so ask after every voice turn (where timers are set
@@ -348,7 +443,7 @@ class MainActivity : ComponentActivity() {
                 while (true) {
                     runCatching { ha.postJson("/api/intent/handle", JSONObject().put("name", "HassTimerStatus")) }
                         .onSuccess { activeTimers.value = parseTimers(it, dev, SystemClock.elapsedRealtime()) + activeTimers.value.filter { t -> t.satellite } }
-                        .onFailure { Log.w("Timers", "status failed: $it") }
+                        .onFailure { AppLog.w("Timers", "status failed: $it") }
                     if (activeTimers.value.isEmpty()) break
                     delay(60_000)
                 }
@@ -422,11 +517,14 @@ class MainActivity : ComponentActivity() {
 
     /** Wake, then report binary_sensor.kiosk_<device>_motion to HA: on now, off after a quiet minute. */
     private fun onMotion() {
-        if (!offHours()) { wakeScreen(); lastMotion.value = SystemClock.elapsedRealtime() }
+        wakeFromSensor()
         if (motionOff?.isActive != true) reportMotion(true)
         motionOff?.cancel()
         motionOff = lifecycleScope.launch { delay(60_000); reportMotion(false) }
     }
+
+    /** The wake camera motion and the proximity sensor share: screen on (also under the Android dream) and out of the in-app screensaver. */
+    private fun wakeFromSensor() { if (!offHours()) { wakeScreen(); lastMotion.value = SystemClock.elapsedRealtime() } }
 
     private fun reportMotion(on: Boolean) = report(Sensor("camera_motion", "Camera motion", on, "motion"))
 
@@ -442,19 +540,53 @@ class MainActivity : ComponentActivity() {
     /** The view on screen, as its path or index, for the view sensor. */
     val view = MutableStateFlow("")
 
+    /** Bumped when HA asks for the settings again, e.g. after it restarted. */
+    private val settingsAsked = MutableStateFlow(0)
+    /** The last change from HA that was carried out. HA keeps sending a change until it sees its id reported back. */
+    private var haRequest = ""
+    /** How the last update went, for HA: "downloading", then what [Updater.update] said. */
+    private var updateStatus = ""
+
+    private suspend fun update() {
+        val ha = ha ?: return
+        updateStatus = "downloading"; settingsAsked.value++
+        updateStatus = runCatching { Updater.update(this, settings, ha) }.getOrElse { "failed: ${it.message ?: it}" }
+        AppLog.i("Updater", updateStatus)
+        settingsAsked.value++
+    }
+
     private fun onPush(message: String, data: JSONObject) {
+        if (settings.haManaged) when (message) {
+            "lightha_get_settings" -> { settingsAsked.value++; return }
+            "lightha_set_settings" -> {
+                val refused = applyManaged(settings, data.optJSONObject("settings") ?: JSONObject())
+                if (refused.isNotEmpty()) AppLog.w("MobileApp", "HA sent settings this tablet can't use: $refused")
+                lifecycleScope.launch {
+                    if (settings.haPairing && settings.intercomKey.isNotEmpty() && (data.has("pair") || data.has("unpair"))) {
+                        val before = settings.intercomPairs
+                        settings.intercomPairs = withContext(Dispatchers.Default) { pairsFromHa(before, data, IntercomCrypto.load(settings.intercomKey), settings.intercomId) }
+                    }
+                    val request = data.optString("request")
+                    val repeated = request == haRequest // HA sends a change again until it's confirmed
+                    haRequest = request
+                    settingsAsked.value++ // so HA shows what's really set, also when nothing changed
+                    if (data.optBoolean("update") && settings.updateFromHa && !repeated) update()
+                }
+                return
+            }
+        }
         // Named like the Companion app's commands, so automations written for it work here too.
         when (message) {
             "command_screen_on" -> { wakeScreen(); commands.tryEmit(message to data) }
             "command_screensaver", "command_webview" -> commands.tryEmit(message to data)
             "command_screen_brightness_level" -> settings.brightness = data.optString("command").toIntOrNull()?.let { (it / 255f).coerceIn(0.05f, 1f) } ?: -1f
-            "command_screen_off" -> if (!ScreenOff.lock(this)) { Log.w("MobileApp", "screen off needs Settings > Kiosk > Allow turning the screen off"); ScreenOff.dream(this) }
+            "command_screen_off" -> if (!ScreenOff.lock(this)) { AppLog.w("MobileApp", "screen off needs Settings > Kiosk > Allow turning the screen off"); ScreenOff.dream(this) }
             "command_keep_screen_on" -> { settings.keepScreenOn = data.optString("command") == "turn_on"; applyWindow() }
             "command_volume_level" -> setVolume(data.optString("media_stream", "music_stream"), data.optString("command").toIntOrNull())
             "command_launch_app" -> packageManager.getLaunchIntentForPackage(data.optString("package_name"))
-                ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: Log.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
+                ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: AppLog.w("MobileApp", "no app '${data.optString("package_name")}' to launch")
             "command_reload" -> recreate()
-            "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { Log.i("Updater", runCatching { Updater.update(this@MainActivity) }.getOrElse { "failed: $it" }) }
+            "command_update" -> if (settings.selfUpdate) lifecycleScope.launch { update() }
             "TTS" -> { if (settings.announceWakesScreen) wakeScreen(); voice?.say(data.optString("tts_text"), settings.voicePipeline) }
             // As the Companion app: HA pauses or resumes the on-tablet wake word.
             "command_wake_word_detection" -> if (settings.remoteWakeControl) when (data.optString("command")) {
@@ -466,7 +598,7 @@ class MainActivity : ComponentActivity() {
         if (data.optString("group") == "timers") { ringTimer(timerText(message)); timerRefresh.value++ }
         val ic = intercom ?: return
         when (message) {
-            "intercom_call" -> if (!ic.callByName(data.optString("kiosk"))) Log.w("Intercom", "HA asked to call '${data.optString("kiosk")}': not found or busy")
+            "intercom_call" -> if (!ic.callByName(data.optString("kiosk"))) AppLog.w("Intercom", "HA asked to call '${data.optString("kiosk")}': not found or busy")
             "intercom_hangup", "intercom_decline" -> ic.hangup()
             "intercom_answer" -> ic.answer()
             "intercom_dnd_on" -> settings.intercomDnd = 1
@@ -545,7 +677,7 @@ class MainActivity : ComponentActivity() {
 
     private fun send(list: List<Sensor>) {
         val m = mobile ?: return
-        if (list.isNotEmpty()) lifecycleScope.launch { runCatching { m.report(list) }.onFailure { Log.w("MobileApp", "report failed: $it") } }
+        if (list.isNotEmpty()) lifecycleScope.launch { runCatching { m.report(list) }.onFailure { AppLog.w("MobileApp", "report failed: $it") } }
     }
 
     // Fires on every small change (voltage too); only level, charger and whole degrees go to HA.
@@ -563,7 +695,7 @@ class MainActivity : ComponentActivity() {
         .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "kiosk:follow").acquire(3_000)
 
     private var lastTouch = SystemClock.elapsedRealtime()
-    private fun idleMs() = SystemClock.elapsedRealtime() - lastTouch
+    fun idleMs() = SystemClock.elapsedRealtime() - lastTouch
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         lastTouch = SystemClock.elapsedRealtime()
@@ -585,10 +717,10 @@ class MainActivity : ComponentActivity() {
 
     /** [level] is a step on the stream's own scale (music is usually 0-15), as in the Companion app. */
     private fun setVolume(stream: String, level: Int?) {
-        val s = STREAMS[stream] ?: run { Log.w("MobileApp", "unknown media_stream '$stream'"); return }
+        val s = STREAMS[stream] ?: run { AppLog.w("MobileApp", "unknown media_stream '$stream'"); return }
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         // Ring and notification volume throw under Do Not Disturb.
-        if (level != null) runCatching { audio.setStreamVolume(s, level.coerceIn(0, audio.getStreamMaxVolume(s)), 0) }.onFailure { Log.w("MobileApp", "volume: $it") }
+        if (level != null) runCatching { audio.setStreamVolume(s, level.coerceIn(0, audio.getStreamMaxVolume(s)), 0) }.onFailure { AppLog.w("MobileApp", "volume: $it") }
         reportVolume()
     }
 
@@ -636,6 +768,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Brightness the light sensor asks for; null while auto brightness is off or has no reading. */
+    private var autoLevel: Float? = null
+
     /** Latest ambient light in lux; null on tablets without a light sensor. */
     private var lux: Float? = null
     private val light = object : SensorEventListener {
@@ -651,6 +786,7 @@ class MainActivity : ComponentActivity() {
         window.attributes = window.attributes.apply {
             screenBrightness = when {
                 saverActive -> settings.screensaverBrightness
+                settings.brightness < 0 && autoLevel != null -> autoLevel!!
                 settings.brightness < 0 -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 else -> settings.brightness
             }
@@ -681,8 +817,8 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     var conflict by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
     var dialing by remember { mutableStateOf(false) }
-    // First launch of a release build has no server yet: start in Settings.
-    var showSettings by remember { mutableStateOf(settings.haUrl.isBlank() || (settings.haToken.isBlank() && settings.haRefresh.isBlank())) }
+    // First launch of a release build has no server yet: start in Settings, unless a PIN guards them (the gear asks for it).
+    var showSettings by remember { mutableStateOf(settings.pin.isEmpty() && (settings.haUrl.isBlank() || (settings.haToken.isBlank() && settings.haRefresh.isBlank()))) }
     var pinFor by remember { mutableStateOf<(() -> Unit)?>(null) }
     var popup by remember { mutableStateOf<String?>(null) }
     var moreInfo by remember { mutableStateOf<String?>(null) }
@@ -703,6 +839,18 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     val views = cfg?.let(::viewsOf).orEmpty()
     // Tabs: every non-subview view this HA user may see and the tablet hasn't switched off. Shown by default.
     val user by ha.user.collectAsStateWithLifecycle()
+    // HA themes (Settings → Appearance) and the screen/user/time/location rules' environment (Settings → Dashboard).
+    LaunchedEffect(status) {
+        if (status == Status.CONNECTED) runCatching { ha.request("frontend/get_themes") as JSONObject }.onSuccess { loadHaThemes(it) }
+    }
+    LaunchedEffect(settings.useHaTheme, settings.haThemeName, haThemes, haDefaultTheme) { refreshHaColors(settings) }
+    var clock by remember { mutableStateOf(System.currentTimeMillis()) }
+    // Ticks only when the dashboard has a time rule: a new environment redraws every card that checks visibility.
+    val hasTimeRule = remember(cfg) { cfg?.toString()?.contains(Regex("\"condition\":\\s*\"time\"")) == true }
+    LaunchedEffect(settings.visibilityRules, hasTimeRule) { while (settings.visibilityRules && hasTimeRule) { clock = System.currentTimeMillis(); delay(60_000 - clock % 60_000) } }
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val where = userLocation(user?.id, states)
+    SideEffect { ruleEnv = if (settings.visibilityRules) ruleEnvAt(clock, widthDp, user?.id, where) else null }
     val tabs = views.indices.filter {
         !views[it].optBoolean("subview") && viewVisible(views[it], user?.id) && !settings.isViewHidden(dashboard, viewKey(views[it], it))
     }
@@ -763,6 +911,13 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     }
 
     fun guarded(action: () -> Unit) { if (settings.pin.isEmpty()) action() else pinFor = action }
+    // What the PIN opened closes again when nobody touches it, so the next person needs the PIN too.
+    LaunchedEffect(showSettings, sheet) {
+        while (showSettings || sheet) {
+            delay(10_000)
+            if (settings.closeSettingsIdle && settings.pin.isNotEmpty() && activity.idleMs() > 5 * 60_000L) { showSettings = false; sheet = false }
+        }
+    }
     fun openView(path: String) {
         val idx = cfg?.let { viewIndexFor(it, path) } ?: return
         if (idx in tabs) { subview = null; scope.launch { pager.animateScrollToPage(tabs.indexOf(idx)) } } else subview = idx
@@ -787,7 +942,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
     BackHandler(enabled = subview != null) { subview = null }
 
     val call = Call { domain, service, ids, data -> ha.callService(domain, service, ids, data) }
-    val ctx = CardContext(states, call, { e, s -> confirmLock = e to s }, { popup = it }, { moreInfo = it }, { text, run -> confirmAct = text to run }, ::openView, editing)
+    val ctx = CardContext(states, call, { e, s -> confirmLock = e to s }, { popup = it }, { moreInfo = it }, { text, run -> confirmAct = text to run }, ::openView, { voice.start(settings.voicePipeline) }, { openUrl(activity, it, settings.haUrl) }, editing)
     val editsFor = { view: Int, section: Int ->
         if (!editing) null else SectionEdits(
             move = { i, d -> draft = Edits.move(draft!!, view, section, i, d) },
@@ -914,7 +1069,7 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
         }
     }
 
-    moreInfo?.let { id -> MoreInfoSheet(id, states, call, onDismiss = { moreInfo = null }) }
+    moreInfo?.let { id -> MoreInfoSheet(id, states, call, onLock = { e, s -> confirmLock = e to s }, onDismiss = { moreInfo = null }) }
 
     renaming?.let { (v, s, i) ->
         val card = sectionsOf(draft!!, v)[s][i]
@@ -955,23 +1110,65 @@ private fun Home(ha: HaClient, lovelace: Lovelace, voice: Voice, intercom: Inter
 /** One view: badges, then its sections in a staggered grid. */
 @Composable
 private fun ViewPage(cfg: JSONObject, view: Int, ctx: CardContext, editsFor: (Int, Int) -> SectionEdits?) {
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // The view's HA background image, faded to its opacity, under the cards (decoded once, cached).
         viewBackground(viewsOf(cfg).getOrNull(view))?.let { (url, alpha) ->
             rememberImage(url)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = alpha) }
         }
         val settings = LocalSettings.current
         val gap = if (settings.dashCompact) 8.dp else 16.dp
-        LazyVerticalStaggeredGrid(
-            columns = settings.dashColumns.let { if (it in 1..4) StaggeredGridCells.Fixed(it) else StaggeredGridCells.Adaptive(300.dp) },
-            contentPadding = PaddingValues(if (settings.dashCompact) 10.dp else 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalItemSpacing = gap,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item(span = StaggeredGridItemSpan.FullLine) { Badges(badgesOf(cfg, view), ctx) }
-            sectionsOf(cfg, view).forEachIndexed { s, cards ->
-                item(key = "v$view-s$s") { Section(cards, ctx, editsFor(view, s)) }
+        val pad = if (settings.dashCompact) 10.dp else 20.dp
+        // Layout keys are followed only when asked for, and never while editing (edit indices are per section).
+        val follow = settings.followHaLayout && editsFor(view, 0) == null
+        val v = viewsOf(cfg).getOrNull(view)
+        val kind = if (follow) viewKind(v) else ViewKind.MASONRY
+        val widthDp = maxWidth.value.toInt()
+        when (kind) {
+            ViewKind.PANEL -> Box(Modifier.fillMaxSize().padding(pad)) {
+                sectionsOf(cfg, view).firstOrNull()?.firstOrNull { visible(it, ctx.states) }?.let { CardView(it, ctx) }
+            }
+            ViewKind.SIDEBAR -> {
+                val (main, side) = sidebarSplit(sectionsOf(cfg, view).firstOrNull().orEmpty())
+                val badges = badgesOf(cfg, view)
+                if (sidebarStacked(widthDp)) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    item { Badges(badges, ctx) }
+                    item { Section(main, ctx, null, true) }
+                    item { Section(side, ctx, null, true) }
+                } else Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    LazyColumn(Modifier.weight(2f), contentPadding = PaddingValues(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        item { Badges(badges, ctx) }
+                        item { Section(main, ctx, null, true) }
+                    }
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        item { Section(side, ctx, null, true) }
+                    }
+                }
+            }
+            else -> {
+                val sections = follow && kind == ViewKind.SECTIONS
+                // HA's default max_columns is 4.
+                val cols = if (sections) gridColumns(widthDp, settings.dashColumns, v?.optInt("max_columns", 4) ?: 4) else 0
+                val spans = if (sections) sectionSpans(cfg, view) else emptyList()
+                // header: only `card` and `badges_position` are followed; its `layout` (alignment) is skipped.
+                val header = if (sections) v?.optJSONObject("header") else null
+                val badgesBottom = header?.optString("badges_position") == "bottom"
+                LazyVerticalStaggeredGrid(
+                    columns = if (sections) StaggeredGridCells.Fixed(cols)
+                    else settings.dashColumns.let { if (it in 1..4) StaggeredGridCells.Fixed(it) else StaggeredGridCells.Adaptive(300.dp) },
+                    contentPadding = PaddingValues(pad),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalItemSpacing = gap,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    header?.optJSONObject("card")?.let { item(span = StaggeredGridItemSpan.FullLine) { CardView(it, ctx) } }
+                    if (!badgesBottom) item(span = StaggeredGridItemSpan.FullLine) { Badges(badgesOf(cfg, view), ctx) }
+                    sectionsOf(cfg, view).forEachIndexed { s, cards ->
+                        // shortcut: a staggered grid spans one lane or all, so a partial column_span stays one lane.
+                        val span = if ((spans.getOrNull(s) ?: 1) >= cols && sections) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane
+                        item(key = "v$view-s$s", span = span) { Section(cards, ctx, editsFor(view, s), sections) }
+                    }
+                    if (badgesBottom) item(span = StaggeredGridItemSpan.FullLine) { Badges(badgesOf(cfg, view), ctx) }
+                }
             }
         }
     }
@@ -981,14 +1178,15 @@ class SectionEdits(val move: (Int, Int) -> Unit, val remove: (Int) -> Unit, val 
 
 /** One HA section: cards packed into rows of the 12-column grid. [edit] non-null = edit mode. */
 @Composable
-private fun Section(cards: List<JSONObject>, ctx: CardContext, edit: SectionEdits?) {
+private fun Section(cards: List<JSONObject>, ctx: CardContext, edit: SectionEdits?, followRows: Boolean = false) {
     val shown = if (edit != null) cards else cards.filter { visible(it, ctx.states) && !isPopup(it) }
     val gap = if (LocalSettings.current.dashCompact) 6.dp else 12.dp
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
         packRows(shown).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                 row.forEach { card ->
-                    Box(Modifier.weight(widthOf(card).toFloat())) {
+                    val minH = if (followRows) minHeightDp(card) else null
+                    Box(Modifier.weight(widthOf(card).toFloat()).then(if (minH != null) Modifier.heightIn(min = minH.dp) else Modifier)) {
                         if (edit == null) CardView(card, ctx) else {
                             val i = cards.indexOf(card)
                             EditFrame({ edit.move(i, -1) }, { edit.move(i, 1) }, { edit.rename(i) }, { edit.remove(i) }) { CardView(card, ctx) }

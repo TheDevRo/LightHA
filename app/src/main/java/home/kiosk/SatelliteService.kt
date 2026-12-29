@@ -13,7 +13,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +48,7 @@ class SatelliteService : Service() {
             val n = notification(satelliteConnected.value)
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, serviceType()) else startForeground(ID, n)
         } catch (e: Exception) { // e.g. not allowed to start from the background, or the mic type without its permission
-            Log.w(TAG, "couldn't go foreground: $e")
+            AppLog.w(TAG, "couldn't go foreground: $e")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -96,7 +95,7 @@ class SatelliteService : Service() {
         /** Only call while an activity is visible. */
         fun start(context: Context) {
             runCatching { ContextCompat.startForegroundService(context, Intent(context, SatelliteService::class.java)) }
-                .onFailure { Log.w(TAG, "couldn't start: $it") }
+                .onFailure { AppLog.w(TAG, "couldn't start: $it") }
         }
 
         fun stop(context: Context) { context.stopService(Intent(context, SatelliteService::class.java)) }

@@ -63,7 +63,7 @@ import java.util.Locale
 /** HA's "more info" dialog, natively: big controls for the entity's kind, then its attributes. Live while open. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MoreInfoSheet(id: String, states: Map<String, Entity>, call: Call, onDismiss: () -> Unit) {
+fun MoreInfoSheet(id: String, states: Map<String, Entity>, call: Call, onLock: (Entity, String) -> Unit, onDismiss: () -> Unit) {
     val e = states[id] ?: return onDismiss()
     val svc = { service: String, data: JSONObject? -> call(e.domain, service, listOf(id), data) }
 
@@ -109,8 +109,8 @@ fun MoreInfoSheet(id: String, states: Map<String, Entity>, call: Call, onDismiss
                     }
                 }
                 Kind.LOCK -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    RoundButton(Icons.Rounded.Lock, size = 56) { svc("lock", null) }
-                    RoundButton(Icons.Rounded.LockOpen, size = 56) { svc("unlock", null) }
+                    RoundButton(Icons.Rounded.Lock, size = 56) { onLock(e, "lock") }
+                    RoundButton(Icons.Rounded.LockOpen, size = 56) { onLock(e, "unlock") }
                 }
                 Kind.MEDIA -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -227,7 +227,7 @@ private fun BigSwitch(e: Entity, toggle: () -> Unit) {
 
 /** A slider that only calls HA when the finger lifts, and follows HA's value otherwise. */
 @Composable
-private fun ValueSlider(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onSet: (Float) -> Unit) {
+fun ValueSlider(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onSet: (Float) -> Unit) {
     var local by remember(value) { mutableFloatStateOf(value.coerceIn(range)) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Slider(

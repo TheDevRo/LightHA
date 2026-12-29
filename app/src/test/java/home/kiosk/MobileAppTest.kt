@@ -31,10 +31,14 @@ class MobileAppTest {
         assertEquals(null, MobileApp.deviceIdFor(list, "zzz"))
     }
 
-    @Test fun everySensorIsAllowedByDefault() {
-        val default = REPORTABLE_SENSORS.joinToString(",") { it.first }
-        assertEquals(14, REPORTABLE_SENSORS.size)
-        REPORTABLE_SENSORS.forEach { assertTrue(it.first, sensorListed(default, it.first)) }
+    @Test fun newSensorsAreOffByDefault() {
+        // Same expression as Settings.reportedSensors' default: an unsaved pref must not add entities to the user's HA.
+        val default = REPORTABLE_SENSORS.map { it.first }.filter { it !in OPT_IN_SENSORS }.joinToString(",")
+        assertEquals(16, REPORTABLE_SENSORS.size)
+        OPT_IN_SENSORS.forEach { assertTrue(it, REPORTABLE_SENSORS.any { s -> s.first == it }); assertFalse(it, sensorListed(default, it)) }
+        REPORTABLE_SENSORS.filter { it.first !in OPT_IN_SENSORS }.forEach { assertTrue(it.first, sensorListed(default, it.first)) }
+        // A saved list keeps exactly what the user had, even though REPORTABLE_SENSORS grew.
+        assertFalse(sensorListed("battery_level,charger", "free_storage"))
         assertTrue(sensorListed("battery_level, charger", "charger"))
     }
 

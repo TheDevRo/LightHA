@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
@@ -175,6 +176,11 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     listOfNotNull("Home screen".takeIf { homeApp }, "Sensors on".takeIf { settings.reportSensors }, "PIN on".takeIf { settings.pin.isNotEmpty() })
                         .joinToString(" · ").ifEmpty { "Home screen, sensors, editing, PIN" },
                 ) { page = PAGE_TABLET }
+                if (settings.showDeveloper) PageRow(
+                    Icons.Rounded.Code, PAGE_DEVELOPER,
+                    listOfNotNull("Recordings on".takeIf { settings.keepRecordings }, "Mic boost ${micBoostLabel(settings.micBoost)}".takeIf { settings.micBoost != 10 })
+                        .joinToString(" · ").ifEmpty { "Logs and mic tests" },
+                ) { page = PAGE_DEVELOPER }
                 PageRow(Icons.Rounded.Info, PAGE_ABOUT, "LightHA ${BuildConfig.VERSION_NAME}") { page = PAGE_ABOUT }
             }
 
@@ -237,6 +243,11 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 }
             }
 
+            if (page == PAGE_DASHBOARD) Group("Card quick controls") {
+                Toggle("Card quick controls (features)", settings.cardFeatures) { settings.cardFeatures = it }
+                Text("Draws the sliders, mode buttons and toggles a tile, thermostat or humidifier card has under it. Only this tablet's view changes.", color = TextDim, fontSize = 13.sp)
+            }
+
             if (page == PAGE_DASHBOARD) config?.let { cfg ->
                 Group("Views") {
                     Text("Switched-off views don't get a tab, but cards can still open them.", color = TextDim, fontSize = 13.sp)
@@ -255,6 +266,17 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 }
             }
 
+            if (page == PAGE_DASHBOARD) Group("Cards and rules") {
+                Toggle("Extra tap actions (Assist, links)", settings.extraActions) { settings.extraActions = it }
+                Text("Lets a card's tap open Assist or a link. Off: those taps do what they did before.", color = TextDim, fontSize = 13.sp)
+                Toggle("Draw extra custom cards", settings.extraCards) { settings.extraCards = it }
+                Text("Stack-in-card, Mushroom title and chips, ApexCharts and Bubble Card button and separator.", color = TextDim, fontSize = 13.sp)
+                Toggle("Use screen, user, time and location rules", settings.visibilityRules) { settings.visibilityRules = it }
+                Text("Cards with these visibility conditions follow them. Off: they always show.", color = TextDim, fontSize = 13.sp)
+                Toggle("Draw special rows and card headers", settings.specialRows) { settings.specialRows = it }
+                Text("Divider, section, link, button, attribute and conditional rows, and the header and footer of entities and glance cards.", color = TextDim, fontSize = 13.sp)
+            }
+
             if (page == PAGE_SCREEN) Group("") {
                 Toggle("Keep screen on", settings.keepScreenOn) { settings.keepScreenOn = it }
                 Toggle("Fullscreen (hide status and navigation bars)", settings.fullscreen) { settings.fullscreen = it }
@@ -264,6 +286,18 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                         settings.brightness, { settings.brightness = it }, valueRange = 0.05f..1f,
                         colors = SliderDefaults.colors(thumbColor = Amber, activeTrackColor = Amber, inactiveTrackColor = Chip),
                     )
+                }
+                Toggle("Auto brightness from light sensor", settings.autoBrightness) { settings.autoBrightness = it }
+                Text(
+                    "Follows the tablet's light sensor, slowly. Only while Use system brightness is on: a brightness set above or by Home Assistant wins.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+                if (settings.autoBrightness) {
+                    val colors = SliderDefaults.colors(thumbColor = Amber, activeTrackColor = Amber, inactiveTrackColor = Chip)
+                    Text("Darkest ${(settings.autoBrightnessMin * 100).toInt()}%", color = Color.White, fontSize = 15.sp)
+                    Slider(settings.autoBrightnessMin, { settings.autoBrightnessMin = it.coerceAtMost(settings.autoBrightnessMax) }, valueRange = 0.05f..1f, colors = colors)
+                    Text("Brightest ${(settings.autoBrightnessMax * 100).toInt()}%", color = Color.White, fontSize = 15.sp)
+                    Slider(settings.autoBrightnessMax, { settings.autoBrightnessMax = it.coerceAtLeast(settings.autoBrightnessMin) }, valueRange = 0.05f..1f, colors = colors)
                 }
             }
 
@@ -347,6 +381,9 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                     if (on && !granted) askCamera.launch(Manifest.permission.CAMERA) else settings.cameraMotion = on
                 }
+                val hasProximity = remember { (context.getSystemService(android.content.Context.SENSOR_SERVICE) as android.hardware.SensorManager).getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) != null }
+                if (hasProximity) Toggle("Wake when someone comes close (proximity sensor)", settings.proximityWake) { settings.proximityWake = it }
+                else Text("This tablet has no proximity sensor.", color = TextDim, fontSize = 13.sp)
                 if (settings.cameraMotion) {
                     Text("Sensitivity", color = Color.White, fontSize = 15.sp)
                     Choices(listOf(15 to "Low", 6 to "Medium", 2 to "High"), settings.motionSensitivity) { settings.motionSensitivity = it }
@@ -380,10 +417,12 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 // Set with adb (dpm set-device-owner); this is the only way back out short of a factory reset.
                 if (owner) Toggle("Install without asking (device owner)", true) { Updater.releaseOwner(context); owner = Updater.silent(context) }
                 Text(
-                    if (owner) "Checks GitHub every 6 hours and installs new releases without asking (LightHA is device owner). Home Assistant can also start a check with command_update."
+                    if (owner) "Checks ${if (settings.updateFromHa) "Home Assistant" else "GitHub"} every 6 hours and installs new releases without asking (LightHA is device owner). Home Assistant can also start a check with command_update."
                     else "Home Assistant can start a check with command_update; Android asks before installing. For tablets too old for Obtainium.",
                     color = TextDim, fontSize = 13.sp,
                 )
+                Toggle("Get updates from Home Assistant", settings.updateFromHa) { settings.updateFromHa = it }
+                Text("Home Assistant downloads LightHA from GitHub and passes it on, so this tablet needs no internet for updates. Needs the LightHA Manager integration, version 0.3.0 or newer. Off by default.", color = TextDim, fontSize = 13.sp)
                 var checking by remember { mutableStateOf(false) }
                 var checkResult by remember { mutableStateOf("") }
                 val checkScope = rememberCoroutineScope()
@@ -392,7 +431,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     onClick = {
                         checking = true; checkResult = "Checking..."
                         checkScope.launch {
-                            checkResult = runCatching { Updater.update(context) }.getOrElse { "failed: ${it.message ?: it}" }
+                            checkResult = runCatching { Updater.update(context, settings, ha) }.getOrElse { "failed: ${it.message ?: it}" }
                             checking = false
                         }
                     },
@@ -407,6 +446,12 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     color = TextDim, fontSize = 13.sp,
                 )
                 if (settings.reportSensors) {
+                    Toggle("Let Home Assistant manage this tablet", settings.haManaged) { settings.haManaged = it }
+                    Text("Home Assistant can see and change this tablet's screen, appearance, voice and intercom settings. It can't change the Home Assistant login, the PIN or encryption. Turn it on to manage several tablets from one place. Off by default.", color = TextDim, fontSize = 13.sp)
+                    if (settings.haManaged) {
+                        Toggle("Let Home Assistant pair the intercom", settings.haPairing) { settings.haPairing = it }
+                        Text("Home Assistant can pair this tablet with your others, and unpair it, without anyone accepting here. A paired tablet can call this one. Home Assistant never sees the secret key. On by default.", color = TextDim, fontSize = 13.sp)
+                    }
                     Text("Sensors to report", color = Color.White, fontSize = 15.sp)
                     REPORTABLE_SENSORS.chunked(2).forEach { pair ->
                         Row(Modifier.fillMaxWidth()) {
@@ -473,6 +518,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     Text("Listens on the tablet itself. No audio leaves it until the wake word is heard. The mic in the header turns amber while it's listening. Try Low if a TV sets it off.", color = TextDim, fontSize = 13.sp)
                 }
                 if (settings.voiceButton || settings.wakeWord.isNotEmpty()) {
+                    Toggle("Try again after a microphone error", settings.micRetry) { settings.micRetry = it }
+                    Text("The microphone only switches off if it fails 3 times in 10 minutes. Turn this off if using the mic makes the tablet's sound stop working: then the first error switches it off. On by default.", color = TextDim, fontSize = 13.sp)
                     var pipelines by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
                     var preferred by remember { mutableStateOf("") }
                     var satSelect by remember { mutableStateOf<String?>(null) } // set once HA has added the satellite
@@ -523,6 +570,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 if (settings.finishedSpeakingOn) {
                     Choices(listOf(1 to "Relaxed", 0 to "Regular", -1 to "Aggressive"), settings.finishedSpeaking) { settings.finishedSpeaking = it }
                     Text("Relaxed waits longer for you to finish, so you can pause mid-sentence. Regular is Home Assistant's own timing, as before. Aggressive answers sooner but may cut you off.", color = TextDim, fontSize = 13.sp)
+                    if (settings.espSatellite) Text("In satellite mode this also sets Finished speaking detection on the tablet's device page in Home Assistant.", color = TextDim, fontSize = 13.sp)
                     if (settings.finishedSpeaking != 0) Text("With Home Assistant's Next-generation voice (Labs), choose Regular so Home Assistant's improved detection is used.", color = TextDim, fontSize = 13.sp)
                 }
                 Toggle("Ignore distant voices", settings.ignoreDistantVoices) { settings.ignoreDistantVoices = it }
@@ -545,13 +593,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
 
             if (page == PAGE_VOICE && (settings.voiceButton || settings.wakeWord.isNotEmpty())) Group("Conversation") {
                 Toggle("Show replies as they're written", settings.liveReplyText) { settings.liveReplyText = it }
-                Text("AI assistants' answers appear word by word instead of all at once.", color = TextDim, fontSize = 13.sp)
+                Text("AI assistants' answers appear word by word instead of all at once." + if (settings.espSatellite) " Not in satellite mode: Home Assistant only sends satellites the finished answer." else "", color = TextDim, fontSize = 13.sp)
                 Toggle("Speak long answers sooner", settings.speakEarly) { settings.speakEarly = it }
                 Text("Starts talking while a long AI answer is still being written. Turn off if replies sound choppy.", color = TextDim, fontSize = 13.sp)
                 Toggle("Listen for follow-up answers", settings.followUps) { settings.followUps = it }
                 Text("When Home Assistant asks you something back, the tablet listens again without the wake word.", color = TextDim, fontSize = 13.sp)
                 Toggle("Only one tablet answers", settings.oneTabletAnswers) { settings.oneTabletAnswers = it }
-                Text("If several tablets hear the wake word, only the first one responds.", color = TextDim, fontSize = 13.sp)
+                Text("If several tablets hear the same wake word, only the first to reach Home Assistant responds. Always on while Home Assistant double-checks the wake word.", color = TextDim, fontSize = 13.sp)
                 Toggle("Say \"stop\" to cut off a reply or a ringing timer", settings.stopWord) { settings.stopWord = it }
                 Text("Listens for the word stop only while the tablet is talking or a timer is ringing, as the Voice Preview Edition does.", color = TextDim, fontSize = 13.sp)
                 if (settings.wakeWord.isNotEmpty()) {
@@ -578,6 +626,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 if (settings.espSatellite) {
                     Toggle("Keep connected in the background", settings.espKeepConnected) { settings.espKeepConnected = it }
                     Text("Stays connected to Home Assistant while another app is in front, with a notification in the status bar. Uses a little more battery.", color = TextDim, fontSize = 13.sp)
+                    Toggle("Only use an encrypted connection", settings.espRequireKey) { settings.espRequireKey = it }
+                    Text("Until Home Assistant has set up encryption, voice uses the normal connection, and announcements, timers and media sent to the satellite are ignored. This stops another device on your network from posing as Home Assistant. Turn it off only if it stays on \"Not encrypted yet\", as with older Home Assistant versions. On by default.", color = TextDim, fontSize = 13.sp)
                     Toggle("Let Home Assistant double-check the wake word", settings.espWakeVerify) { settings.espWakeVerify = it }
                     Text("Sends the second before the wake word to Home Assistant so it can confirm it. Needs Next-generation voice (Labs) and a wake word it supports; otherwise nothing changes.", color = TextDim, fontSize = 13.sp)
                     Toggle("Show a mute switch in Home Assistant", settings.espMuteSwitch) { settings.espMuteSwitch = it }
@@ -611,7 +661,7 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Show an assistant character", settings.assistantCharacter) { settings.assistantCharacter = it }
                 Text("A small animated helper pops up in a corner with the conversation, instead of the bubble at the bottom.", color = TextDim, fontSize = 13.sp)
                 if (settings.assistantCharacter) {
-                    Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb"), settings.assistantStyle) { settings.assistantStyle = it }
+                    Choices(listOf(ASSISTANT_ROBOT to "Robot", ASSISTANT_DRONE to "Drone", ASSISTANT_ORB to "Orb", ASSISTANT_SPIRIT to "Spirit"), settings.assistantStyle) { settings.assistantStyle = it }
                     AssistantCustomize(settings)
                     Choices(listOf(0 to "Corner", 1 to "In the bottom bubble"), settings.assistantPlacement) { settings.assistantPlacement = it }
                     Text("Corner: it pops up beside the dashboard with its own speech bubble. In the bottom bubble: it takes the place of the colour bar under the reply.", color = TextDim, fontSize = 13.sp)
@@ -637,6 +687,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Toggle("Receive calls", settings.intercomReceive) { on -> if (on) withMic { settings.intercomReceive = true } else settings.intercomReceive = false }
                 if (settings.intercomReceive) {
                     Toggle("Hear announcements", settings.intercomAnnouncements) { settings.intercomAnnouncements = it }
+                    Toggle("Accept pairing requests", settings.intercomPairing) { settings.intercomPairing = it }
+                    Text("Lets a new tablet ask to pair, which wakes this screen. Turn it off once your tablets are paired; they keep working. Never asks during Do not disturb. On by default.", color = TextDim, fontSize = 13.sp)
                     Toggle("Answer automatically", settings.intercomAutoAnswer) { settings.intercomAutoAnswer = it }
                     if (settings.intercomAutoAnswer) Text(
                         "Chimes, counts down 3 seconds with Decline on screen, then the caller is heard. Nothing is sent from here until the talk button is held.",
@@ -693,6 +745,20 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 )
             }
 
+            if (page == PAGE_APPEARANCE) Group("Home Assistant theme") {
+                Toggle("Use Home Assistant theme", settings.useHaTheme) { settings.useHaTheme = it }
+                val names = listOf("") + haThemes.keys.sorted()
+                if (settings.useHaTheme) Choices(
+                    names.mapIndexed { i, n -> i to (n.ifEmpty { "Default" + haDefaultTheme.takeIf { d -> d.isNotEmpty() && d != "default" }?.let { d -> " ($d)" }.orEmpty() }) },
+                    names.indexOf(settings.haThemeName).coerceAtLeast(0),
+                ) { settings.haThemeName = names[it] }
+                Text(
+                    "Takes the accent, background, card and secondary text colours from the theme. Colours HA gives as variables are ignored. " +
+                        "There is no light mode: a theme with a light background only changes the accent.",
+                    color = TextDim, fontSize = 13.sp,
+                )
+            }
+
             if (page == PAGE_APPEARANCE) Group("Remote buttons") {
                 Text("Style", color = Color.White, fontSize = 15.sp)
                 Choices(listOf(REMOTE_FILL to "Fill the row", REMOTE_CIRCLES to "Circles", REMOTE_KEYPAD to "Keypad"), settings.remoteStyle) { settings.remoteStyle = it }
@@ -712,6 +778,13 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                 Text("Columns", color = Color.White, fontSize = 15.sp)
                 Choices(listOf(0 to "Auto", 1 to "1", 2 to "2", 3 to "3", 4 to "4"), settings.dashColumns) { settings.dashColumns = it }
                 Toggle("Compact spacing", settings.dashCompact) { settings.dashCompact = it }
+                Toggle("Follow HA layout (panel, sidebar, section sizes)", settings.followHaLayout) { settings.followHaLayout = it }
+                Toggle("Detailed badges", settings.detailedBadges) { settings.detailedBadges = it }
+                Text(
+                    "Follow HA layout uses each view's panel, sidebar, max columns, section width and card height. Off keeps the columns above. " +
+                        "Detailed badges show badge icons, pictures and state_content.",
+                    color = TextDim, fontSize = 13.sp,
+                )
                 Text(
                     "Auto fits as many columns as the screen has room for. A set number stretches each dashboard section to fill its share " +
                         "of the width. Only changes this tablet; the dashboard in Home Assistant stays the same.",
@@ -739,12 +812,20 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
                     if (settings.pin.isEmpty()) OutlinedButton(onClick = { settingPin = true }) { Text("Set PIN") }
                     else OutlinedButton(onClick = { settings.pin = "" }) { Text("Remove") }
                 }
+                if (settings.pin.isNotEmpty()) {
+                    Toggle("Close settings when left open", settings.closeSettingsIdle) { settings.closeSettingsIdle = it }
+                    Text("Goes back to the dashboard after 5 minutes without a touch, so the next person needs the PIN. On by default.", color = TextDim, fontSize = 13.sp)
+                }
                 if (settingPin) PinDialog(title = "Choose a PIN", onDismiss = { settingPin = false }) { settings.pin = it; settingPin = false; true }
             }
+
+            if (page == PAGE_DEVELOPER) DeveloperPage(settings)
 
             if (page == PAGE_ABOUT) Group("") {
                 Text("LightHA ${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 15.sp)
                 Text("github.com/TheDevRo/LightHA", color = TextDim, fontSize = 13.sp)
+                Toggle("Show Developer page", settings.showDeveloper) { settings.showDeveloper = it }
+                Text("Logs, recordings of recent voice commands, and microphone tests.", color = TextDim, fontSize = 13.sp)
             }
         }
         }
@@ -758,6 +839,7 @@ private const val PAGE_SCREEN = "Screen"
 private const val PAGE_VOICE = "Voice"
 private const val PAGE_INTERCOM = "Intercom"
 private const val PAGE_TABLET = "This tablet"
+private const val PAGE_DEVELOPER = "Developer"
 private const val PAGE_ABOUT = "About"
 
 private fun statusText(status: Status, haVersion: String?, settings: Settings) = when (status) {
@@ -804,7 +886,7 @@ fun PinDialog(title: String, onDismiss: () -> Unit, onPin: (String) -> Boolean) 
 }
 
 @Composable
-private fun Group(title: String, content: @Composable () -> Unit) {
+fun Group(title: String, content: @Composable () -> Unit) {
     Spacer(Modifier.height(if (title.isEmpty()) 8.dp else 24.dp))
     if (title.isNotEmpty()) {
         Text(title.uppercase(), color = TextDim, fontSize = 12.sp, letterSpacing = 1.5.sp)
@@ -816,7 +898,7 @@ private fun Group(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) {
+fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { set(!on) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Switch(on, set, colors = SwitchDefaults.colors(checkedTrackColor = Amber, checkedThumbColor = CardBg, uncheckedTrackColor = Chip, uncheckedBorderColor = Chip))
@@ -876,7 +958,7 @@ private fun AssistantCustomize(settings: Settings) {
             val sel = if (o.theme) (if (cur in 1 until ASSISTANT_SWATCHES.size) cur else -1) else assistantBodyIndex(look, style)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (o.theme) Text(
-                    "Theme", color = if (sel == -1) CardBg else Color.White, fontSize = 14.sp,
+                    o.themeLabel, color = if (sel == -1) CardBg else Color.White, fontSize = 14.sp,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel == -1) Amber else Chip).clickable { settings.setLook(key, -1) }
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                 )
@@ -895,7 +977,7 @@ private fun AssistantCustomize(settings: Settings) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Choices(options: List<Pair<Int, String>>, selected: Int, pick: (Int) -> Unit) {
+fun Choices(options: List<Pair<Int, String>>, selected: Int, pick: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (value, label) ->
             val on = value == selected

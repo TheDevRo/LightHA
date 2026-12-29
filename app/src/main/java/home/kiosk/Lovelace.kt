@@ -132,14 +132,20 @@ fun sectionsOf(config: JSONObject, viewIndex: Int = 0): List<List<JSONObject>> {
 fun badgesOf(config: JSONObject, viewIndex: Int = 0): List<JSONObject> =
     config.optJSONArray("views")?.optJSONObject(viewIndex)?.optJSONArray("badges")?.objects().orEmpty()
 
-/** A card's `entity` and `entities` (strings or {entity: ...} rows) as row configs, in order. */
-fun entityRows(card: JSONObject): List<JSONObject> {
+/** Entities-card row types that have no entity of their own (or a different look); drawn when Settings → Draw special rows is on. */
+val SPECIAL_ROWS = setOf("divider", "section", "weblink", "button", "buttons", "attribute", "call-service", "perform-action", "conditional", "simple-entity")
+
+/**
+ * A card's `entity` and `entities` (strings or {entity: ...} rows) as row configs, in order.
+ * With [special], rows of the [SPECIAL_ROWS] types stay even without an `entity`.
+ */
+fun entityRows(card: JSONObject, special: Boolean = false): List<JSONObject> {
     val rows = mutableListOf<JSONObject>()
     card.text("entity").takeIf { it.isNotEmpty() }?.let { rows += JSONObject().put("entity", it) }
     card.optJSONArray("entities")?.let { arr ->
         (0 until arr.length()).forEach { i ->
             val row = arr.optJSONObject(i) ?: arr.optString(i).takeIf { it.isNotEmpty() && it != "null" }?.let { JSONObject().put("entity", it) }
-            if (row != null && row.text("entity").isNotEmpty()) rows += row
+            if (row != null && (row.text("entity").isNotEmpty() || (special && row.text("type") in SPECIAL_ROWS))) rows += row
         }
     }
     return rows
@@ -190,16 +196,20 @@ fun popupTitle(card: JSONObject) = card.optString("name").ifEmpty {
     card.optString("hash").removePrefix("#").removePrefix("pop-up-").replace('-', ' ').replaceFirstChar { it.uppercase() }
 }
 
-/** HA card `visibility` conditions. Screen/user/location conditions count as met. */
+/** HA card `visibility` conditions. Screen/user/time/location ones count as met unless [ruleEnv] is set (see Rules.kt). */
 fun visible(card: JSONObject, states: Map<String, Entity>): Boolean =
     conditionsMet(card.optJSONArray("visibility"), card.optString("entity"), states)
 
 /** A list of HA conditions (visibility, conditional card, entity-filter); null or empty = met. */
-fun conditionsMet(conds: JSONArray?, defaultEntity: String, states: Map<String, Entity>): Boolean =
-    conds?.objects()?.all { met(it, defaultEntity, states) } ?: true
+fun conditionsMet(conds: JSONArray?, defaultEntity: String, states: Map<String, Entity>, env: RuleEnv? = ruleEnv): Boolean =
+    conds?.objects()?.all { met(it, defaultEntity, states, env) } ?: true
 
-private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity>): Boolean {
-    val state = states[c.optString("entity").ifEmpty { c.optString("entity_id") }.ifEmpty { defaultEntity }]?.state
+private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity>, env: RuleEnv?): Boolean {
+    val e = states[c.optString("entity").ifEmpty { c.optString("entity_id") }.ifEmpty { defaultEntity }]
+    val attribute = c.optString("attribute")
+    val state = if (attribute.isEmpty()) e?.state else e?.attributes?.opt(attribute)?.toString()
+    // A limit is a number or an entity whose state is one. Like HA, one that's missing or not a number doesn't count.
+    fun limit(key: String) = c.opt(key)?.toString()?.let { it.toDoubleOrNull() ?: states[it]?.state?.toDoubleOrNull() }
     fun matches(x: Any?) = if (x is JSONArray) (0 until x.length()).any { x.optString(it) == state } else x?.toString() == state
     val subs = c.optJSONArray("conditions")?.objects().orEmpty()
     // Older conditional cards wrote {entity, state} with no `condition` key.
@@ -212,11 +222,12 @@ private fun met(c: JSONObject, defaultEntity: String, states: Map<String, Entity
         }
         "numeric_state" -> {
             val v = state?.toDoubleOrNull() ?: return false
-            (!c.has("above") || v > c.getDouble("above")) && (!c.has("below") || v < c.getDouble("below"))
+            (limit("above")?.let { v > it } ?: true) && (limit("below")?.let { v < it } ?: true)
         }
-        "and" -> subs.all { met(it, defaultEntity, states) }
-        "or" -> subs.any { met(it, defaultEntity, states) }
-        "not" -> subs.none { met(it, defaultEntity, states) }
+        "and" -> subs.all { met(it, defaultEntity, states, env) }
+        "or" -> subs.any { met(it, defaultEntity, states, env) }
+        "not" -> subs.none { met(it, defaultEntity, states, env) }
+        "screen", "user", "time", "location" -> env == null || ruleMet(kind, c, env)
         else -> true
     }
 }
@@ -226,6 +237,9 @@ sealed interface Act {
     data class Popup(val hash: String) : Act
     data class View(val path: String) : Act
     data object None : Act
+    /** Opens LightHA's own Assist. */
+    data object Assist : Act
+    data class Url(val url: String) : Act
     data object MoreInfo : Act
     data class Confirm(val text: String, val then: Act) : Act
     /** No tap_action (or more-info): the kiosk's own default for the entity kind. */
@@ -271,6 +285,8 @@ private fun parseBareAct(t: JSONObject, entityId: String?): Act {
             Act.Service(svc.substringBefore('.'), svc.substringAfter('.'), emptyList(), data)
         }
         "none" -> Act.None
+        "assist" -> Act.Assist
+        "url" -> t.text("url_path").takeIf { it.isNotBlank() }?.let { Act.Url(it.trim()) } ?: Act.None
         "more-info" -> Act.MoreInfo
         else -> Act.Default
     }
@@ -294,6 +310,48 @@ fun packRows(cards: List<JSONObject>): List<List<JSONObject>> {
         used += w
     }
     return rows
+}
+
+// ---- HA view layouts (applied only when Settings.followHaLayout is on) ----
+
+enum class ViewKind { MASONRY, SECTIONS, PANEL, SIDEBAR }
+
+fun viewKind(view: JSONObject?) = when (view?.optString("type")) {
+    "panel" -> ViewKind.PANEL
+    "sidebar" -> ViewKind.SIDEBAR
+    "sections" -> ViewKind.SECTIONS
+    else -> if (view?.has("sections") == true) ViewKind.SECTIONS else ViewKind.MASONRY
+}
+
+/** Sidebar view: cards with `view_layout.position: sidebar` vs the rest (main), order kept. */
+fun sidebarSplit(cards: List<JSONObject>): Pair<List<JSONObject>, List<JSONObject>> =
+    cards.partition { it.optJSONObject("view_layout")?.optString("position") != "sidebar" }
+
+/** Narrow screens stack main then sidebar. */
+fun sidebarStacked(widthDp: Int) = widthDp < 600
+
+/** Sections-grid columns: the user's 1..4 (else as many 300dp as fit), capped by the view's `max_columns` (<=0 = no cap). */
+fun gridColumns(widthDp: Int, userColumns: Int, maxColumns: Int): Int {
+    val n = if (userColumns in 1..4) userColumns else (widthDp / 300).coerceAtLeast(1)
+    return if (maxColumns > 0) minOf(n, maxColumns) else n
+}
+
+/** A section's `column_span`, at least 1. */
+fun columnSpan(section: JSONObject) = section.optInt("column_span", 1).coerceAtLeast(1)
+
+/** `grid_options.rows` as a minimum height in dp (HA: 56dp rows, 8dp gaps); null for "auto"/absent. */
+fun minHeightDp(card: JSONObject): Int? =
+    (card.optJSONObject("grid_options")?.opt("rows") as? Number)?.toInt()?.takeIf { it > 0 }?.let { it * 56 + (it - 1) * 8 }
+
+/** Sections of a view with their `column_span`s, parallel to [sectionsOf]. */
+fun sectionSpans(config: JSONObject, viewIndex: Int = 0): List<Int> =
+    config.optJSONArray("views")?.optJSONObject(viewIndex)?.optJSONArray("sections")?.objects()?.map(::columnSpan).orEmpty()
+
+/** Entity-badge `state_content` (string or list) as keys; default is just "state". */
+fun stateContentKeys(badge: JSONObject): List<String> = when (val c = badge.opt("state_content")) {
+    is String -> listOf(c)
+    is JSONArray -> (0 until c.length()).map { c.optString(it) }
+    else -> listOf("state")
 }
 
 /** Tablet-editor operations. Each returns an edited copy; the input is never mutated. */

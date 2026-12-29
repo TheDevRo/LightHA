@@ -124,11 +124,13 @@ fun CalendarCard(card: JSONObject, ctx: CardContext) {
         val cells = monthCells(now)
         val start = if (month) cells.first { it != null }!! else Calendar.getInstance().apply { time = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.time
         val end = if (month) Date(cells.last { it != null }!!.time + 86_400_000L) else Date(start.time + days * 86_400_000L)
-        ids.flatMapIndexed { i, id ->
+        val got = ids.mapIndexed { i, id ->
             runCatching {
                 parseEvents(ha.getJson("/api/calendars/$id?start=${isoUtc(start)}&end=${isoUtc(end)}") as JSONArray, if (i == 0 && accent != null) accent else PALETTE[i % PALETTE.size])
-            }.getOrDefault(emptyList())
+            }.getOrNull()
         }
+        // Nothing came back at all (HA restarting, Wi-Fi): keep showing the last events.
+        if (ids.isNotEmpty() && got.all { it == null }) null else got.filterNotNull().flatten()
     }
 
     // calendar-card-pro's per-day weather (position "date", its default): icon + high/low beside each day.
@@ -172,7 +174,7 @@ private fun MonthGrid(events: List<CalEvent>, eventSp: Float, timeSp: Float) {
     val now = Date()
     val todayKey = DAY_KEY.format(now)
     val byDay = remember(events) { events.groupBy { DAY_KEY.format(it.start) } }
-    var picked by remember { mutableStateOf(todayKey) }
+    var picked by remember(todayKey) { mutableStateOf(todayKey) }
     val cells = remember(todayKey) { monthCells(now) }
     Text(SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(now), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
     Row {

@@ -21,6 +21,32 @@ class IntercomCryptoTest {
         assertNotEquals(IntercomCrypto.pairCode(IntercomCrypto.agree(a, m.public.encoded)), IntercomCrypto.pairCode(IntercomCrypto.agree(b, m.public.encoded)))
     }
 
+    @Test fun tabletsPairedByHomeAssistantShareAKeyItNeverSees() {
+        val a = IntercomCrypto.save(IntercomCrypto.newKeyPair())
+        val b = IntercomCrypto.save(IntercomCrypto.newKeyPair())
+        fun change(id: String, saved: String) = org.json.JSONObject().put("pair", org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", id).put("name", "Tablet $id").put("key", saved.substringBefore(":")))
+            .put(org.json.JSONObject().put("id", "bad").put("name", "x").put("key", "00")) // skipped, the rest still counts
+            .put(org.json.JSONObject().put("id", if (id == "a") "b" else "a").put("name", "itself").put("key", saved.substringBefore(":"))))
+        val onA = pairsFromHa("{}", change("b", b), IntercomCrypto.load(a), "a")
+        val onB = pairsFromHa("{}", change("a", a), IntercomCrypto.load(b), "b")
+        assertEquals(setOf("b"), parsePairs(onA).keys)
+        assertEquals("Tablet b", parsePairs(onA).getValue("b").name)
+        assertArrayEquals(parsePairs(onA).getValue("b").key, parsePairs(onB).getValue("a").key)
+        assertEquals(32, parsePairs(onA).getValue("b").key.size)
+        // Repeating it changes nothing, and unpairing removes only that tablet.
+        assertArrayEquals(parsePairs(onA).getValue("b").key, parsePairs(pairsFromHa(onA, change("b", b), IntercomCrypto.load(a), "a")).getValue("b").key)
+        val other = withPair(onA, "c", "C", ByteArray(32))
+        assertEquals(setOf("c"), parsePairs(pairsFromHa(other, org.json.JSONObject().put("unpair", org.json.JSONArray(listOf("b"))), IntercomCrypto.load(a), "a")).keys)
+    }
+
+    @Test fun pairingKeyIsFixedByItsCommitment() {
+        val a = IntercomCrypto.newKeyPair().public.encoded
+        val b = IntercomCrypto.newKeyPair().public.encoded
+        assertTrue(IntercomCrypto.same(IntercomCrypto.commit(a), IntercomCrypto.commit(a)))
+        assertFalse(IntercomCrypto.same(IntercomCrypto.commit(a), IntercomCrypto.commit(b)))
+    }
+
     @Test fun wrongKeyFailsProof() {
         val key = ByteArray(32) { 1 }
         val other = ByteArray(32) { 2 }

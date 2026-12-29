@@ -21,6 +21,9 @@ sealed interface EspStatus {
 /** HA opens a second connection while its main one is still up when it provisions encryption, so one is not enough. */
 private const val MAX_CONNECTIONS = 4
 
+/** What gets the mic's audio or makes the tablet do something; see [EspServer]'s requireKey. */
+private val NEEDS_KEY = setOf(EspMsg.SUBSCRIBE_VOICE, EspMsg.ANNOUNCE_REQUEST, EspMsg.TIMER_EVENT, EspMsg.VOICE_SET_CONFIG, EspMsg.SWITCH_COMMAND, EspMsg.PLAYER_COMMAND)
+
 /**
  * The tablet as an ESPHome device: listens for Home Assistant's ESPHome integration, answers its setup requests and
  * relays a voice run's audio and events. Up to [MAX_CONNECTIONS] HA connections at once, each on its own thread, so no
@@ -59,6 +62,10 @@ class EspServer(
     private val playerState: () -> EspPlayerStatus = { EspPlayerStatus(EspPlayer.IDLE, 0f, false) },
     /** HA sent the media player a command; the caller carries it out on the main thread. */
     private val onPlayerCommand: (EspPlayerCommand) -> Unit = {},
+    /** Voice and commands only for connections that proved they hold the stored key; others can still set the tablet up. Read on each message. */
+    private val requireKey: () -> Boolean = { false },
+    /** A connection still shaking hands after this long gives up its place when the server is full. */
+    private val handshakeMs: Long = 5_000,
 ) {
     private val _status = MutableStateFlow<EspStatus>(EspStatus.Off)
     val status: StateFlow<EspStatus> = _status
@@ -129,6 +136,7 @@ class EspServer(
             val s = try { ss.accept() } catch (e: IOException) { return }
             synchronized(lock) {
                 if (server !== ss) { runCatching { s.close() }; return@synchronized }
+                if (conns.size >= MAX_CONNECTIONS) conns.firstOrNull { it.stalled() }?.let { conns.remove(it); it.close() }
                 if (conns.size >= MAX_CONNECTIONS) { runCatching { s.close() }; log("Refused a connection: $MAX_CONNECTIONS are open"); return@synchronized }
                 val c = Conn(s)
                 conns += c
@@ -152,14 +160,14 @@ class EspServer(
      * [verify] goes along only if HA subscribed asking for wake word audio ([EspRun.wakeAudio] says if it did).
      * [conversationId] makes it a follow-up of that conversation.
      */
-    fun startRun(wakePhrase: String?, verify: EspWakeVerify? = null, conversationId: String? = null): EspRun? = synchronized(lock) {
+    fun startRun(wakePhrase: String?, verify: EspWakeVerify? = null, conversationId: String? = null, noiseSuppression: Int = 0): EspRun? = synchronized(lock) {
         val c = subscribers.lastOrNull() ?: return@synchronized null
         run?.cancel()
         val v = verify?.takeIf { c.wantsWakeAudio }
         val r = EspRun(c::write, v?.audio)
         run = r
         runConn = c
-        if (c.write(espVoiceStart(wakePhrase, v, conversationId))) r else { run = null; runConn = null; null }
+        if (c.write(espVoiceStart(wakePhrase, v, conversationId, noiseSuppression))) r else { run = null; runConn = null; null }
     }
 
     /** One voice run: HA's [events] and the audio we send it. [wakeAudio] is the pre-roll HA asked for, to stream before the mic. */
@@ -237,8 +245,13 @@ class EspServer(
         @Volatile var wantsStates = false
         /** This connection is encrypted: the only kind HA may set a key over. */
         @Volatile private var secure = false
+        /** Encrypted with the stored key, not the zero key anyone can use to set one. */
+        @Volatile private var keyed = false
         @Volatile private var layer: FrameLayer? = null
         private val writeLock = Any()
+        private val opened = System.nanoTime()
+
+        fun stalled() = layer == null && System.nanoTime() - opened > handshakeMs * 1_000_000
 
         /** One frame at a time, so audio and ping replies never interleave (and Noise counters stay in wire order). False if the socket is gone. */
         fun write(frame: ByteArray): Boolean = synchronized(writeLock) {
@@ -325,13 +338,15 @@ class EspServer(
             if (input.read() != 1) throw EspProtocolException("Bad handshake")
             val hs = noiseFrame(input)
             if (hs.isEmpty() || hs[0] != 0.toByte()) throw EspProtocolException("Bad handshake")
-            val noise = EspNoiseResponder(noiseKey() ?: ByteArray(32))
+            val key = noiseKey()
+            val noise = EspNoiseResponder(key ?: ByteArray(32))
             if (!noise.readMsg1(hs.copyOfRange(1, hs.size))) {
                 log("Refused a connection with the wrong key")
                 reject(input, espNoiseReject("Handshake MAC failure")); return null
             }
             rawWrite(espNoiseFrame(byteArrayOf(0) + noise.writeMsg2()))
             secure = true
+            keyed = key != null
             return NoiseLayer(noise)
         }
 
@@ -353,6 +368,12 @@ class EspServer(
 
         /** False once the connection should end. */
         private fun handle(type: Int, payload: ByteArray): Boolean {
+            // Not proven to be HA yet: it can look and set a key, after which HA reconnects with it.
+            if (!keyed && type in NEEDS_KEY && requireKey()) {
+                log("Ignored message $type: not encrypted yet")
+                if (type == EspMsg.ANNOUNCE_REQUEST) write(espAnnounceFinished(false)) // HA waits for an answer
+                return true
+            }
             when (type) {
                 EspMsg.HELLO_REQUEST -> {
                     val hello = decodeEspHello(payload)

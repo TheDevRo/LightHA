@@ -17,6 +17,16 @@ class LovelaceTest {
         assertTrue(visible(j("""{"visibility":[{"condition":"or","conditions":[{"condition":"state","entity":"sun.sun","state":["above_horizon","below_horizon"]}]}]}"""), states))
         assertTrue(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"sensor.t","above":70,"below":75}]}"""), states))
         assertFalse(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"sensor.t","below":70}]}"""), states))
+        // Limits may be entities, and one that isn't a number is ignored, as in HA. Neither may throw: this runs while drawing.
+        val limits = states + listOf(Entity("input_number.low", "70", JSONObject()), Entity("input_number.high", "80", JSONObject()), Entity("input_number.gone", "unavailable", JSONObject()),
+            Entity("light.x", "on", JSONObject("""{"brightness":128}"""))).associateBy { it.id }
+        fun num(rest: String) = visible(j("""{"visibility":[{"condition":"numeric_state","entity":"sensor.t",$rest}]}"""), limits)
+        assertTrue(num(""""above":"input_number.low","below":"input_number.high""""))
+        assertFalse(num(""""above":"input_number.high""""))
+        assertTrue(num(""""above":"70""""))
+        assertTrue(num(""""above":null,"below":"input_number.gone""""))
+        assertTrue(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"light.x","attribute":"brightness","above":100}]}"""), limits))
+        assertFalse(visible(j("""{"visibility":[{"condition":"numeric_state","entity":"light.x","attribute":"missing","above":100}]}"""), limits))
         assertTrue(visible(j("""{"visibility":[{"condition":"screen","media_query":"(min-width: 1024px)"}]}"""), states))
     }
 
@@ -57,6 +67,26 @@ class LovelaceTest {
         val full = j("""{"type":"x"}""")
         val tile = j("""{"type":"tile"}""")
         assertEquals(listOf(2, 1, 1), packRows(listOf(half, tile, full, half)).map { it.size })
+    }
+
+    @Test fun viewLayoutMath() {
+        assertEquals(ViewKind.PANEL, viewKind(j("""{"type":"panel"}""")))
+        assertEquals(ViewKind.SIDEBAR, viewKind(j("""{"type":"sidebar"}""")))
+        assertEquals(ViewKind.SECTIONS, viewKind(j("""{"type":"sections"}""")))
+        assertEquals(ViewKind.MASONRY, viewKind(j("""{"cards":[]}""")))
+        val (main, side) = sidebarSplit(listOf(j("""{"type":"a"}"""), j("""{"type":"b","view_layout":{"position":"sidebar"}}"""), j("""{"type":"c"}""")))
+        assertEquals(listOf("a", "c"), main.map { it.getString("type") })
+        assertEquals(listOf("b"), side.map { it.getString("type") })
+        assertTrue(sidebarStacked(599)); assertFalse(sidebarStacked(600))
+        assertEquals(3, gridColumns(1000, 0, 0)); assertEquals(2, gridColumns(1000, 0, 2)); assertEquals(1, gridColumns(200, 0, 4))
+        assertEquals(4, gridColumns(500, 4, 0)); assertEquals(3, gridColumns(500, 4, 3))
+        assertEquals(1, columnSpan(j("""{}"""))); assertEquals(2, columnSpan(j("""{"column_span":2}""")))
+        assertEquals(56, minHeightDp(j("""{"grid_options":{"rows":1}}""")))
+        assertEquals(184, minHeightDp(j("""{"grid_options":{"rows":3}}""")))
+        assertEquals(null, minHeightDp(j("""{"grid_options":{"rows":"auto"}}""")))
+        assertEquals(listOf("state"), stateContentKeys(j("""{}""")))
+        assertEquals(listOf("last_changed"), stateContentKeys(j("""{"state_content":"last_changed"}""")))
+        assertEquals(listOf("state", "brightness"), stateContentKeys(j("""{"state_content":["state","brightness"]}""")))
     }
 
     private val cfg = j("""{"views":[{"sections":[{"type":"grid","cards":[{"type":"a"},{"type":"b"},{"type":"c","custom_option":{"keep":true}}]}]}]}""")

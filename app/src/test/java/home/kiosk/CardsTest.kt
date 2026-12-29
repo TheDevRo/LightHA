@@ -172,6 +172,9 @@ class CardsTest {
     }
 
     @Test fun energyFlowsAndGauges() {
+        assertEquals("kWh", gasUnit(org.json.JSONArray("""[{"unit_class":"energy","display_unit_of_measurement":"MWh"}]""")))
+        assertEquals("m³", gasUnit(org.json.JSONArray("""[{"unit_class":"volume","display_unit_of_measurement":"m³"}]""")))
+        assertEquals("", gasUnit(org.json.JSONArray("""[{"unit_class":"volume","display_unit_of_measurement":"m³"},{"unit_class":"energy"}]""")))
         val f = Flows(gridIn = 6.0, gridOut = 2.0, solar = 8.0, batteryIn = 0.0, batteryOut = 0.0)
         assertEquals(12.0, f.home, 1e-9)
         assertEquals(0.5, f.selfSufficiency!!, 1e-9)
