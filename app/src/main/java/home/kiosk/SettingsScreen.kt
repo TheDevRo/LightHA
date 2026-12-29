@@ -795,8 +795,8 @@ fun SettingsScreen(settings: Settings, ha: HaClient, lovelace: Lovelace, esp: St
             if (page == PAGE_APPEARANCE) Group("Cameras") {
                 Toggle("Live camera video", settings.liveCamera) { settings.liveCamera = it }
                 Text(
-                    "Plays camera cards set to live, and cameras opened full screen, as video instead of snapshots. " +
-                        "Uses more battery and Wi-Fi; on old tablets keep to one or two live cameras per view.",
+                    "Off by default. Plays camera cards set to live, and a camera you tap open, as moving video without sound instead of snapshots. " +
+                        "Uses more battery and Wi-Fi. Old tablets play one camera at a time and show snapshots for the rest.",
                     color = TextDim, fontSize = 13.sp,
                 )
             }

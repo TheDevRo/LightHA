@@ -6,7 +6,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Matrix
 import android.os.Build
-import android.util.Log
 import android.view.TextureView
 import android.view.View
 import androidx.compose.foundation.layout.Box
@@ -35,6 +34,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.runtime.LaunchedEffect
@@ -105,27 +106,40 @@ fun LiveVideo(
     val ctx = LocalContext.current
     val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
     var failed by remember(entityId) { mutableStateOf(false) }
+    var retry by remember(entityId) { mutableStateOf(true) }
+    var logged by remember(entityId) { mutableStateOf(false) }
     val wants = started && !LiveVideoGate.paused && (priority || LiveVideoGate.sheets == 0) && !failed
     var granted by remember { mutableStateOf(false) }
-    DisposableEffect(wants) {
+    LaunchedEffect(wants) {
+        if (!wants) return@LaunchedEffect
         val slots = slotsFor(ctx)
-        val got = wants && slots.acquire(force = priority)
-        granted = got
-        onDispose { if (got) slots.release(); granted = false }
+        while (!slots.acquire(force = priority)) delay(2_000) // another card may scroll away and free its player
+        try {
+            granted = true
+            awaitCancellation()
+        } finally {
+            granted = false
+            slots.release()
+        }
     }
+    // A wall tablet stays on one view for days, so video has to come back by itself after HA or a camera restarts.
+    if (failed && retry) LaunchedEffect(entityId) { delay(60_000); failed = false }
     Box(modifier) {
         fallback()
-        if (granted) key(entityId) {
-            LivePlayer(entityId, onPlaying) {
-                if (!failed) Log.w(TAG, "$entityId: live video unavailable, showing snapshots")
+        if (wants && granted) key(entityId) {
+            LivePlayer(entityId, { if (it) logged = false; onPlaying(it) }) { reason, again ->
+                if (!logged) AppLog.w(TAG, "$entityId: live video unavailable ($reason), showing snapshots")
+                logged = true
+                retry = again
                 failed = true
             }
         }
     }
 }
 
+/** [onFailed] gets the reason and whether trying again later can help. */
 @Composable
-private fun LivePlayer(entityId: String, onPlaying: (Boolean) -> Unit, onFailed: () -> Unit) {
+private fun LivePlayer(entityId: String, onPlaying: (Boolean) -> Unit, onFailed: (String, Boolean) -> Unit) {
     val ctx = LocalContext.current
     val ha = LocalHa.current
     val base = LocalSettings.current.haUrl
@@ -133,17 +147,18 @@ private fun LivePlayer(entityId: String, onPlaying: (Boolean) -> Unit, onFailed:
     val failed by rememberUpdatedState(onFailed)
     var round by remember { mutableIntStateOf(0) }
     var retried by remember { mutableStateOf(false) }
-    var url by remember { mutableStateOf<String?>(null) }
+    // With its round, because HA may answer a retry with the same URL and that still needs a new player.
+    var source by remember { mutableStateOf<Pair<Int, String>?>(null) }
     val view = remember { TextureView(ctx) }
 
     // HA expires an idle stream token, so an error asks for a fresh URL once before giving up.
     LaunchedEffect(round) {
-        url = null
+        source = null
         val path = requestStreamPath(ha, entityId)
-        if (path == null) failed() else url = streamUrl(base, path)
+        if (path == null) failed("no stream from Home Assistant", true) else source = round to streamUrl(base, path)
     }
-    val u = url
-    if (u != null) DisposableEffect(u) {
+    val src = source
+    if (src != null) DisposableEffect(src) {
         val player = newPlayer(ctx)
         var aspect = 0f
         val onLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyCrop(view, aspect) }
@@ -153,14 +168,14 @@ private fun LivePlayer(entityId: String, onPlaying: (Boolean) -> Unit, onFailed:
             }
             override fun onRenderedFirstFrame() { retried = false; playing(true) }
             override fun onPlayerError(error: PlaybackException) {
-                Log.w(TAG, "$entityId: ${error.errorCodeName}")
-                if (isDecoderError(error.errorCode) || retried) failed() else { retried = true; round++ }
+                val decoder = isDecoderError(error.errorCode)
+                if (decoder || retried) failed(error.errorCodeName, !decoder) else { retried = true; round++ }
             }
         }
         view.addOnLayoutChangeListener(onLayout)
         player.addListener(listener)
         player.setVideoTextureView(view)
-        player.setMediaItem(MediaItem.fromUri(u))
+        player.setMediaItem(MediaItem.fromUri(src.second))
         player.prepare()
         player.playWhenReady = true
         onDispose {
