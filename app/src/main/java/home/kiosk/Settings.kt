@@ -225,6 +225,10 @@ class Settings(private val prefs: SharedPreferences) {
     var pin by string("pin", "")
     /** With a PIN set, close Settings and the edit sheet after 5 minutes without a touch. */
     var closeSettingsIdle by bool("close_settings_idle", true)
+    /** A lock button in the header that makes the dashboard ignore touches until held (and the PIN, if set). */
+    var touchLockButton by bool("touch_lock_button", false)
+    /** With a PIN set, unlocking the touch lock asks for it; off = holding the badge is enough. */
+    var touchLockPin by bool("touch_lock_pin", true)
     private var hidden by string("hidden_views", "")
     var lastView by string("last_view", "")
     /** Draw a card's `features` (quick controls under tiles, thermostats, humidifiers). */
