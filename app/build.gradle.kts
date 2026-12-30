@@ -25,7 +25,8 @@ android {
         // Release builds ship with no server or token: first launch opens Settings.
         buildConfigField("String", "HA_URL", "\"\"")
         buildConfigField("String", "HA_TOKEN", "\"\"")
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") } // the tablets; skips x86 emulator builds
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") } // throwaway: emulator check
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     externalNativeBuild {
@@ -87,4 +88,6 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // real org.json; Android's is a stub in unit tests
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
