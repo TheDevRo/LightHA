@@ -47,4 +47,17 @@ class KioskTest {
         assertFalse(offHours(true, h630, h630, 3 * 60)) // from == until: all day, never a dark tablet
         assertFalse(offHours(false, h630, h22, 3 * 60)) // switched off
     }
+
+    @Test fun webPageRetryBacksOffToFiveMinutes() {
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L, 80_000L, 160_000L, 300_000L, 300_000L),
+            (0..7).map { retryDelayMs(it) })
+        assertEquals(300_000L, retryDelayMs(1000)) // no overflow after days of failures
+    }
+
+    @Test fun loggedUrlsDropQueryAndCredentials() {
+        assertEquals("http://192.168.1.5:8080/", safeUrl("http://192.168.1.5:8080/?authsecret=abc#x"))
+        assertEquals("https://frame.example.com/_app/immutable/entry/start.abc.js",
+            safeUrl("https://user:pass@frame.example.com/_app/immutable/entry/start.abc.js?v=1"))
+        assertEquals("https://frame.example.com/a@b", safeUrl("https://frame.example.com/a@b")) // @ in the path stays
+    }
 }
