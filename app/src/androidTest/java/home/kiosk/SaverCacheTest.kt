@@ -43,7 +43,7 @@ class SaverCacheTest {
     private fun httpDate(ms: Long) = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
         .apply { timeZone = TimeZone.getTimeZone("GMT") }.format(Date(ms))
 
-    private fun serve(s: Socket) = s.use {
+    private fun serve(s: Socket): Unit = s.use {
         val reader = s.getInputStream().bufferedReader()
         val path = reader.readLine()?.split(" ")?.getOrNull(1) ?: return
         while (reader.readLine()?.isNotEmpty() == true) {} // drain headers
@@ -64,6 +64,7 @@ class SaverCacheTest {
             write("HTTP/1.1 $status\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n$headers\r\n".toByteArray())
             write(bytes); flush()
         }
+        Unit
     }
 
     /** Opens the page like the screensaver ([fresh]) or like a default WebView; returns the title once a script ran, or after [waitMs]. */
