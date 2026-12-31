@@ -82,7 +82,7 @@ class SaverCacheTest {
             if (title == "aaa" || title == "bbb") break
             Thread.sleep(200)
         }
-        ins.runOnMainSync { (view.tag as? SaverWebClient)?.stop(view); view.destroy() }
+        ins.runOnMainSync { (view.tag as? SaverWebClient)?.stop(); view.destroy() }
         return title
     }
 
