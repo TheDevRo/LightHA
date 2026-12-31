@@ -18,6 +18,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -170,15 +172,17 @@ class SaverWebClient(private val url: String) : WebViewClient() {
     private var failed = false
     private var stopped = false
     private var retry: Runnable? = null
+    // Not view.postDelayed: that never runs while the view is detached from a window.
+    private val handler = Handler(Looper.getMainLooper())
 
-    fun stop(view: WebView) { stopped = true; retry?.let(view::removeCallbacks); retry = null }
+    fun stop() { stopped = true; retry?.let(handler::removeCallbacks); retry = null }
 
     private fun mainFailed(view: WebView, what: String) {
         failed = true
         if (stopped || retry != null) return
         val wait = retryDelayMs(attempt++)
         AppLog.w(TAG, "Page failed ($what): ${safeUrl(url)}. Retrying in ${wait / 1000} s")
-        retry = Runnable { retry = null; if (!stopped) view.loadUrl(url) }.also { view.postDelayed(it, wait) }
+        retry = Runnable { retry = null; if (!stopped) view.loadUrl(url) }.also { handler.postDelayed(it, wait) }
     }
 
     private fun isScript(u: Uri) = u.path.orEmpty().let { it.endsWith(".js") || it.endsWith(".mjs") }
@@ -233,7 +237,7 @@ fun Screensaver(style: Int, url: String, weather: Entity?, onWake: () -> Unit) {
             // No cache: ImmichFrame sends no Cache-Control, so a heuristically cached page can point at
             // hashed scripts an update deleted, and the page stays black.
             factory = { ctx -> SaverWebClient(url).let { c -> fullWebView(ctx, url, c, noCache = true).apply { tag = c } } },
-            onRelease = { (it.tag as? SaverWebClient)?.stop(it); it.destroy() },
+            onRelease = { (it.tag as? SaverWebClient)?.stop(); it.destroy() },
             modifier = Modifier.fillMaxSize(),
         ) else {
             val (x, y) = saverOffset(now / 60_000, maxWidth.value * 0.6f, maxHeight.value * 0.7f)
