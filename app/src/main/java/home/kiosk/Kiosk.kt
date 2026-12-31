@@ -1,6 +1,7 @@
 package home.kiosk
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
@@ -13,6 +14,17 @@ import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import android.view.ViewGroup
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
@@ -137,9 +149,76 @@ fun saverOffset(minute: Long, width: Float, height: Float): Pair<Float, Float> {
  * size the viewport to 0 so CSS `100vh`/`100dvh` is 0 (ImmichFrame then shows only the blur).
  */
 @SuppressLint("SetJavaScriptEnabled")
-fun fullWebView(context: android.content.Context, url: String) = WebView(context).apply {
+fun fullWebView(context: android.content.Context, url: String, client: WebViewClient = WebViewClient(), noCache: Boolean = false) = WebView(context).apply {
     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-    settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(url)
+    settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+    if (noCache) settings.cacheMode = WebSettings.LOAD_NO_CACHE
+    webViewClient = client; loadUrl(url)
+}
+
+/** [url] without query, fragment or user:password@, so logs never carry tokens or credentials. */
+fun safeUrl(url: String) = url.substringBefore('#').substringBefore('?').replace(Regex("^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@"), "\$1")
+
+/** Wait before retry number [attempt] (0-based): 5 s, doubling, capped at 5 minutes. */
+fun retryDelayMs(attempt: Int) = (5_000L shl attempt.coerceIn(0, 6)).coerceAtMost(300_000L)
+
+/**
+ * The web page screensaver's client: logs load failures and failed scripts to AppLog, and retries
+ * the page with a backoff when it fails (e.g. the server is restarting) until [stop] is called.
+ * SSL errors keep WebViewClient's default (cancel).
+ */
+class SaverWebClient(private val url: String) : WebViewClient() {
+    private var attempt = 0
+    private var failed = false
+    private var stopped = false
+    private var retry: Runnable? = null
+    // Not view.postDelayed: that never runs while the view is detached from a window.
+    private val handler = Handler(Looper.getMainLooper())
+
+    fun stop() { stopped = true; retry?.let(handler::removeCallbacks); retry = null }
+
+    private fun mainFailed(view: WebView, what: String) {
+        failed = true
+        if (stopped || retry != null) return
+        val wait = retryDelayMs(attempt++)
+        AppLog.w(TAG, "Page failed ($what): ${safeUrl(url)}. Retrying in ${wait / 1000} s")
+        retry = Runnable { retry = null; if (!stopped) view.loadUrl(url) }.also { handler.postDelayed(it, wait) }
+    }
+
+    private fun isScript(u: Uri) = u.path.orEmpty().let { it.endsWith(".js") || it.endsWith(".mjs") }
+
+    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { failed = false }
+
+    override fun onPageFinished(view: WebView, url: String?) {
+        if (failed) return
+        if (attempt > 0) AppLog.i(TAG, "Page loaded after $attempt retries: ${safeUrl(this.url)}")
+        attempt = 0
+    }
+
+    // Before API 23 this is the only error callback, and it fires for the main frame only.
+    @Deprecated("Deprecated in Java")
+    override fun onReceivedError(view: WebView, errorCode: Int, description: String?, failingUrl: String?) =
+        mainFailed(view, "$errorCode $description")
+
+    @TargetApi(Build.VERSION_CODES.M) // only called on API 23+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.isForMainFrame) mainFailed(view, "${error.errorCode} ${error.description}")
+        else if (isScript(request.url)) AppLog.w(TAG, "Script failed (${error.errorCode} ${error.description}): ${safeUrl(request.url.toString())}")
+    }
+
+    @TargetApi(Build.VERSION_CODES.M) // only called on API 23+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+        if (request.isForMainFrame) mainFailed(view, "HTTP ${response.statusCode}")
+        else if (isScript(request.url)) AppLog.w(TAG, "Script failed (HTTP ${response.statusCode}): ${safeUrl(request.url.toString())}")
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        AppLog.e(TAG, "SSL error ${error.primaryError}: ${safeUrl(error.url.orEmpty())}")
+        super.onReceivedSslError(view, handler, error) // cancels the load; never proceed()
+        if (safeUrl(error.url.orEmpty()) == safeUrl(url)) mainFailed(view, "SSL ${error.primaryError}")
+    }
+
+    private companion object { const val TAG = "WebPage" }
 }
 
 /**
@@ -155,8 +234,10 @@ fun Screensaver(style: Int, url: String, weather: Entity?, onWake: () -> Unit) {
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         if (style == 2 && url.isNotBlank()) AndroidView(
-            factory = { fullWebView(it, url) },
-            onRelease = { it.destroy() },
+            // No cache: ImmichFrame sends no Cache-Control, so a heuristically cached page can point at
+            // hashed scripts an update deleted, and the page stays black.
+            factory = { ctx -> SaverWebClient(url).let { c -> fullWebView(ctx, url, c, noCache = true).apply { tag = c } } },
+            onRelease = { (it.tag as? SaverWebClient)?.stop(); it.destroy() },
             modifier = Modifier.fillMaxSize(),
         ) else {
             val (x, y) = saverOffset(now / 60_000, maxWidth.value * 0.6f, maxHeight.value * 0.7f)
